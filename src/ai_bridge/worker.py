@@ -93,14 +93,14 @@ def run(job_id: str) -> int:
         coder.prepare(d, job["path"], job["repo"]["base"])
     settings_file = sandbox.write_settings(
         d / "settings.json",
-        sandbox.agy_settings(cfg["deny_commands"], read_only=not is_coder,
-                             web=job["role"] == "researcher"),
+        sandbox.agy_settings(cfg["deny_commands"], read_only=job["role"] in jobs.READ_ONLY_ROLES,
+                             web=job["role"] in jobs.WEB_ROLES),
     )
     timeout_s = int(job["timeout_min"]) * 60
     args = gemini.build_args(
         jobs.ROLE_PROMPTS[job["role"]] + job["task"],
         model=job["model"], timeout_s=timeout_s, settings_file=settings_file,
-        mode="accept-edits" if is_coder else "plan",
+        mode="plan" if job["role"] in jobs.READ_ONLY_ROLES else "accept-edits",
     )
 
     _agy = subprocess.Popen(args, cwd=job["cwd"], env=gemini.child_env(int(job["depth"])),
