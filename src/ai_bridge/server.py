@@ -67,6 +67,10 @@ Gemini adds real value for:
   working (current docs, comparisons, background). Start several for different angles.
 - gemini_task role=reviewer: an independent review of code or documents before you
   call work finished, especially larger or security-sensitive changes.
+- gemini_task role=analyst: mapping large files you did not write and do not need
+  judged (minified JS bundles, OpenAPI/Swagger specs, HAR exports, recon output):
+  an inventory of endpoints and notable findings with file:line. Use reviewer to
+  judge your own work, analyst to understand someone else's files.
 - gemini_task role=coder: a well-scoped change in a git repository that can be done
   independently. Read gemini_diff completely before gemini_approve; reject changes
   outside the scope, unexplained risk flags or code you would not write yourself.
@@ -212,6 +216,12 @@ def gemini_task(
     - reviewer: reviews the folder given in `path` (a normal folder inside the
       user's home) and returns issues plus 'VERDICT: APPROVE' or
       'VERDICT: CHANGES_REQUESTED'. Cannot modify files or run commands.
+    - analyst: analyses the files in `path` (same path rules as reviewer) that
+      come from elsewhere, e.g. minified JS bundles, OpenAPI/Swagger specs, HAR
+      exports or recon output. Treats them as untrusted data and returns a
+      summary, an inventory of endpoints, notable findings (secret-like values
+      masked) and open questions, each with file:line. No verdict. Same limits
+      as reviewer: no web, no commands, cannot modify files.
     - coder: edits a copy of the git repository at `path` (its root folder),
       starting from the last commit. It may run commands in the sandbox (no
       network, no git). Its changes never reach the repo by themselves: review
