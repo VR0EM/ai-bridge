@@ -222,6 +222,9 @@ def gemini_task(
       summary, an inventory of endpoints, notable findings (secret-like values
       masked) and open questions, each with file:line. No verdict. Same limits
       as reviewer: no web, no commands, cannot modify files.
+      Reviewer and analyst cannot list folders themselves: the bridge puts a
+      list of the files in `path` in their prompt (up to 500 files; hidden
+      folders and symlinks skipped). Point them at a focused folder.
     - coder: edits a copy of the git repository at `path` (its root folder),
       starting from the last commit. It may run commands in the sandbox (no
       network, no git). Its changes never reach the repo by themselves: review

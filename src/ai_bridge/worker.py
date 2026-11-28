@@ -97,8 +97,9 @@ def run(job_id: str) -> int:
                              web=job["role"] in jobs.WEB_ROLES),
     )
     timeout_s = int(job["timeout_min"]) * 60
+    listing = jobs.file_listing(job["path"]) if job["role"] in jobs.LISTING_ROLES else None
     args = gemini.build_args(
-        jobs.ROLE_PROMPTS[job["role"]] + job["task"],
+        jobs.build_prompt(job["role"], job["task"], listing),
         model=job["model"], timeout_s=timeout_s, settings_file=settings_file,
         mode="plan" if job["role"] in jobs.READ_ONLY_ROLES else "accept-edits",
     )
