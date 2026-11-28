@@ -66,6 +66,43 @@ You can verify the sandbox yourself: `uv run python scripts/sandbox_probe.py` le
 
 These measures reduce risk; they do not make an AI agent trustworthy. Review what a coder job changes before you approve it.
 
+## Linux notes
+
+Tested on Debian 13 in an unprivileged Proxmox LXC (`nesting=1`) with agy 1.5.18 and Claude Code 2.1.x. Network and write limits work there, **reads do not**:
+
+| Probe check | Linux result |
+|---|---|
+| network (curl, Python sockets, `bash -c`) | blocked, even without the black hole: nsjail cuts the network itself |
+| write outside the folder, read agy's own settings, SSH agent | blocked |
+| shell reads `~/.ssh` | **succeeds**: on Linux the agy sandbox limits writes and network, not reads |
+| native read outside the folder | **succeeds**, also with `trustedWorkspaces` empty and `allowNonWorkspaceAccess` off |
+
+So on Linux Gemini can read everything your user can read, including `~/.claude/.credentials.json`. Combined with a role that has web access, a prompt injection could leak that login. Don't rely on the sandbox for reads; make the operating system the boundary:
+
+1. **Run the bridge (server, agy, jobs, log) as a separate user**, e.g. `gemini`, and keep Claude Code under your own user with a home folder of mode `700`. Install uv, agy and the bridge as `gemini` (`uv tool install --editable .`, then `bridge on`); log in to agy there.
+2. **Let Claude Code start the bridge through sudo**, with a root-owned wrapper so sudo allows exactly one command:
+
+   ```sh
+   # /usr/local/libexec/ai-bridge-claude (root:root, 755)
+   #!/bin/sh
+   export AI_BRIDGE_AGENT=claude
+   exec /home/gemini/.local/bin/ai-bridge-server
+   ```
+
+   ```sh
+   echo "you ALL=(gemini) NOPASSWD: /usr/local/libexec/ai-bridge-claude" > /etc/sudoers.d/ai-bridge
+   claude mcp add-json ai-bridge '{"type":"stdio","command":"sudo","args":["-n","-u","gemini","/usr/local/libexec/ai-bridge-claude"]}' --scope user
+   ```
+
+3. **Switch `claude_ask` off** (`claude_asks_per_hour: 0`) and don't register the bridge in agy: otherwise the `gemini` user would need its own Claude login, readable by Gemini. `bridge doctor` then reports `Antigravity registration` and `agy may use the bridge tools` as FAIL; in this setup that is expected.
+4. **Check the boundary:** `su - gemini -c 'cat ~you/.claude/.credentials.json'` must say *Permission denied*.
+
+Also worth knowing:
+
+- **Don't start `agy` interactively in your home folder.** Its trust prompt adds that folder to `trustedWorkspaces`, which `bridge doctor` flags. Log in from an empty folder and remove it from `trustedWorkspaces` afterwards.
+- **Claude Code loads your claude.ai connectors** (Gmail, Drive, ...) automatically. A Claude that reads Gemini output should not have them: set `"disableClaudeAiConnectors": true` (and `ENABLE_CLAUDEAI_MCP_SERVERS=false` in `env`) in `/etc/claude-code/managed-settings.json`.
+- **Researchers only search.** `read_url_content` is in agy's tool list but the model does not get it, in any mode and also interactively (agy 1.5.18). Gemini answers from search results; let Claude open and check the sources.
+
 ## Requirements
 
 - macOS or Linux
@@ -140,7 +177,7 @@ uv run python scripts/sandbox_probe.py            # live sandbox test with the r
 
 ## Status
 
-Personal project, built and reviewed by Claude and Gemini working together through this bridge. Not affiliated with Anthropic or Google. Tested with agy 1.5.x and Claude Code 2.1.x on macOS.
+Personal project, built and reviewed by Claude and Gemini working together through this bridge. Not affiliated with Anthropic or Google. Tested with agy 1.5.x and Claude Code 2.1.x on macOS, and on Linux (Debian 13) with the caveats in [Linux notes](#linux-notes).
 
 ## License
 
