@@ -1,6 +1,8 @@
 """Fake agy for tests. Behaviour depends on words in the prompt:
 SLEEP<n>  wait n seconds first      FAIL     exit 1 without a result
 PARTIAL   answer, then status ERROR  EMPTYERR status ERROR without an answer
+IMAGE     write a PNG into ~/.gemini/antigravity-cli/brain/<conversation>/
+          (IMAGEFAKE: a .png that is no image, IMAGENONE: only .system_generated)
 It records its arguments, environment and cwd in $AI_BRIDGE_HOME/fake_agy.log.
 """
 import json
@@ -75,6 +77,16 @@ if "EDIT" in prompt:
         with open("run.sh", "w") as f:
             f.write("#!/bin/sh\necho hi\n")
         os.chmod("run.sh", 0o755)
+if "IMAGE" in prompt:
+    # Like agy's image-generator subagent: the image lands in agy's own brain folder
+    brain = os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli", "brain", conv)
+    os.makedirs(os.path.join(brain, ".system_generated", "media"), exist_ok=True)
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    with open(os.path.join(brain, ".system_generated", "media", "step_1.png"), "wb") as f:
+        f.write(png)
+    if "IMAGENONE" not in prompt:
+        with open(os.path.join(brain, "fox_123.png"), "wb") as f:
+            f.write(b"not really an image" if "IMAGEFAKE" in prompt else png)
 status, response, error = "SUCCESS", "Fake answer\nVERDICT: APPROVE", None
 if "Reply with exactly: OK" in prompt:
     response = "OK"

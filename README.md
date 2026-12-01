@@ -19,6 +19,7 @@ flowchart LR
 | Direction | Tool | What it is for |
 |---|---|---|
 | Claude → Gemini | `gemini_ask` | Discuss or cross-check something; the conversation continues per thread |
+| Claude → Gemini | `gemini_image` | One image (Claude cannot generate images): Claude sees it, and it is saved on the bridge host |
 | Claude → Gemini | `gemini_task` | Background subagents: `researcher` (web), `reviewer` (reads a folder), `coder` (edits a copy of a repo). Up to 3 run in parallel |
 | Claude → Gemini | `gemini_wait`, `gemini_jobs`, `gemini_result`, `gemini_cancel` | Wait for and follow up on jobs |
 | Claude → Gemini | `gemini_diff`, `gemini_approve`, `gemini_reject` | Review a coder job; approval puts the change on branch `gemini/<id>`, never on your current branch |
@@ -36,6 +37,7 @@ Claude is guided (through MCP server instructions and the tool descriptions) to
 propose Gemini for:
 
 - a quick second opinion on a plan, design or claim (`gemini_ask`);
+- an image Claude cannot draw as code, like an illustration or icon (`gemini_image`);
 - research that can run in parallel while Claude keeps working (`researcher` jobs);
 - an independent review before Claude calls work finished (`reviewer` jobs);
 - a well-scoped change in a git repository (`coder` jobs), which Claude must review in full before approving.
