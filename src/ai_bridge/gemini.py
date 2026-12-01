@@ -342,6 +342,11 @@ async def image(request: str, model: str, timeout_s: int, deny_commands: list[st
     parsed = await _run(args, workdir, timeout_s, "making an image")
     if parsed["status"] != "SUCCESS" and not parsed["response"]:
         raise GeminiError(f"agy status {parsed['status']}: {parsed.get('error') or 'no image'}")
-    data, kind = await asyncio.to_thread(find_image, parsed["conversation_id"])
+    try:
+        data, kind = await asyncio.to_thread(find_image, parsed["conversation_id"])
+    except GeminiError as e:
+        # Gemini usually says why (e.g. "image generation quota exceeded, resets in 3h")
+        said = (parsed.get("response") or "").strip()[:600]
+        raise GeminiError(f"{e} Gemini said: {said}" if said else str(e)) from None
     path = await asyncio.to_thread(_save_image, data, kind, parsed["conversation_id"])
     return {**parsed, "data": data, "kind": kind, "path": str(path)}

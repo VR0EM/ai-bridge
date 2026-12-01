@@ -96,8 +96,10 @@ def test_image_runs_in_default_mode_without_shell_or_web(fake_agy, home):
 
 
 def test_image_errors_when_gemini_made_none_or_a_fake(fake_agy, home):
-    with pytest.raises(gemini.GeminiError, match="no image"):
+    with pytest.raises(gemini.GeminiError, match="no image") as err:
         asyncio.run(gemini.image("IMAGE IMAGENONE x", "gemini-4-neon-high", 60, []))
+    # Gemini's own explanation (e.g. "image generation quota exceeded") reaches Claude
+    assert "Gemini said:" in str(err.value) and "Fake answer" in str(err.value)
     with pytest.raises(gemini.GeminiError, match="not a PNG"):
         asyncio.run(gemini.image("IMAGE IMAGEFAKE x", "gemini-4-neon-high", 60, []))
     assert not gemini.IMAGE_DIR.exists() or not any(gemini.IMAGE_DIR.iterdir())
@@ -137,3 +139,14 @@ def test_gemini_does_not_get_gemini_image(home, monkeypatch):
     monkeypatch.setenv("PYTHON", sys.executable)
     names, _ = call_tool("gemini", "gemini_image", {})
     assert "gemini_image" not in names
+
+
+def test_failed_image_is_logged(fake_agy, home, monkeypatch):
+    import sys
+    monkeypatch.setenv("PYTHON", sys.executable)
+    _, r = call_tool("claude", "gemini_image", {"prompt": "IMAGE IMAGENONE a fox", "reason": "logo draft"})
+    assert r.is_error
+    text = " ".join(c.text for c in r.content if c.type == "text")
+    assert "Gemini said:" in text
+    log = [e["text"] for e in store.read_all()]
+    assert any(t.startswith("[image] failed:") for t in log)

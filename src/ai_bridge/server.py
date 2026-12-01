@@ -206,7 +206,12 @@ async def gemini_image(prompt: str, reason: str, model: str | None = None) -> li
         reason = _reason(reason)
         await asyncio.to_thread(
             store.append, AGENT, f"[image request for Gemini] (why: {reason}) {prompt}"[: store.MAX_TEXT])
-        result = await gemini.image(prompt, chosen, cfg["ask_timeout_s"], cfg["deny_commands"])
+        try:
+            result = await gemini.image(prompt, chosen, cfg["ask_timeout_s"], cfg["deny_commands"])
+        except gemini.GeminiError as e:
+            if store.is_enabled():
+                await asyncio.to_thread(store.append, "gemini", f"[image] failed: {e}"[: store.MAX_TEXT])
+            raise
         if store.is_enabled():
             await asyncio.to_thread(store.append, "gemini", f"[image] {result['path']}")
     text = (f"Image from Gemini ({chosen}), {len(result['data'])} bytes, saved on the bridge host "
