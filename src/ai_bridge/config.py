@@ -24,6 +24,8 @@ DEFAULTS = {
     # Background jobs (gemini_task)
     "max_parallel_jobs": 3,
     "job_timeout_min": 20,
+    # How often Claude may send one coder job back to Gemini (gemini_revise)
+    "max_revisions": 3,
     # claude_ask (Gemini asking Claude). Empty model = Claude Code's default.
     "claude_model": "",
     "claude_timeout_s": 300,
@@ -46,6 +48,7 @@ RANGES = {
     "max_depth": (1, 5),
     "max_parallel_jobs": (1, 10),
     "job_timeout_min": (1, 240),
+    "max_revisions": (0, 10),
     "claude_timeout_s": (10, 3600),
     "claude_asks_per_hour": (0, 200),
 }

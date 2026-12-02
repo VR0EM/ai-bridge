@@ -21,7 +21,7 @@ flowchart LR
 | Claude → Gemini | `gemini_ask` | Discuss or cross-check something; the conversation continues per thread |
 | Claude → Gemini | `gemini_task` | Background subagents: `researcher` (web), `reviewer` (reads a folder), `analyst` (maps large untrusted files in a folder), `coder` (edits a copy of a repo). Up to 3 run in parallel |
 | Claude → Gemini | `gemini_wait`, `gemini_jobs`, `gemini_result`, `gemini_cancel` | Wait for and follow up on jobs |
-| Claude → Gemini | `gemini_diff`, `gemini_approve`, `gemini_reject` | Review a coder job; approval puts the change on branch `gemini/<id>`, never on your current branch |
+| Claude → Gemini | `gemini_diff`, `gemini_revise`, `gemini_approve`, `gemini_reject` | Review a coder job, send it back with feedback for another round, or approve it: approval puts the change on branch `gemini/<id>`, never on your current branch |
 | Gemini → Claude | `claude_ask` | Ask Claude for feedback or a second opinion (text only, optional read access to a folder) |
 | Both | `post_note`, `read_notes` | A shared conversation log |
 
@@ -39,7 +39,7 @@ propose Gemini for:
 - research that can run in parallel while Claude keeps working (`researcher` jobs);
 - an independent review before Claude calls work finished (`reviewer` jobs);
 - an inventory of large files from elsewhere, such as JS bundles, API specs or HAR exports (`analyst` jobs);
-- a well-scoped change in a git repository (`coder` jobs), which Claude must review in full before approving.
+- a well-scoped change in a git repository (`coder` jobs), which Claude must review in full before approving. Fixable problems go back to Gemini with `gemini_revise` (same workspace and conversation, up to `max_revisions` rounds); with an optional `test_command`, Gemini runs the tests in its sandbox and `gemini_diff` shows what it reports, marked as unverified.
 
 And not for trivial tasks, anything with secrets or credentials, or infrastructure
 work. Following up on an approved job needs no new permission. Claude stays
@@ -129,7 +129,7 @@ The installer installs the `bridge` and `ai-bridge-server` commands, registers t
 
 ## Everyday use
 
-Just talk to Claude: *"ask Gemini what it thinks of this plan"*, *"let a Gemini researcher look into X while you do Y"*, *"have Gemini fix the failing test in ~/projects/app and review its diff"*. In Antigravity, Gemini can use `claude_ask` to get Claude's opinion.
+Just talk to Claude: *"ask Gemini what it thinks of this plan"*, *"let a Gemini researcher look into X while you do Y"*, *"have Gemini fix the failing test in ~/projects/app and review its diff"* (Claude sends it back with feedback until it is right). In Antigravity, Gemini can use `claude_ask` to get Claude's opinion.
 
 ### Commands
 
@@ -153,6 +153,7 @@ Use `bridge ui`, or edit `~/.ai-bridge/config.json`. Every value is validated.
 | `gemini_model` | `gemini-4-neon-high` | Any `gemini-*` model from `agy models` |
 | `claude_model` | *(empty)* | Empty = Claude Code's default, or `opus`, `sonnet`, ... |
 | `max_parallel_jobs` | 3 | Extra jobs wait in a queue |
+| `max_revisions` | 3 | How often one coder job can go back to Gemini |
 | `job_timeout_min` | 20 | Per background job |
 | `ask_timeout_s` / `claude_timeout_s` | 240 / 300 | Per call |
 | `claude_asks_per_hour` | 20 | Limit for Gemini asking Claude |

@@ -43,7 +43,7 @@ Gemini researcher compare X and Y while I build the first version? It saves time
 and gives a second source."). Only call gemini_ask or gemini_task after the user
 said yes. One yes covers exactly what you proposed; anything more needs a new yes.
 Following up on an approved job (gemini_wait, gemini_result, gemini_diff,
-gemini_approve, gemini_reject) needs no new permission. You stay responsible for the result.
+gemini_approve, gemini_revise, gemini_reject) needs no new permission. You stay responsible for the result.
 
 Gemini adds real value for:
 - gemini_ask: a quick second opinion on a plan, design, diagnosis or claim.
@@ -57,8 +57,9 @@ Gemini adds real value for:
   an inventory of endpoints and notable findings with file:line. Use reviewer to
   judge your own work, analyst to understand someone else's files.
 - gemini_task role=coder: a well-scoped change in a git repository that can be done
-  independently. Read gemini_diff completely before gemini_approve; reject changes
-  outside the scope, unexplained risk flags or code you would not write yourself.
+  independently. Read gemini_diff completely before gemini_approve. Fixable problems:
+  send it back with gemini_revise and concrete feedback. Reject changes outside the
+  scope, unexplained risk flags or code you would not write yourself.
   Approval creates branch gemini/<id>; merge it only if the user asked you to.
 
 Do not use Gemini for trivial tasks, for anything involving secrets or credentials,
@@ -187,6 +188,7 @@ def gemini_task(
     path: str | None = None,
     model: str | None = None,
     thread: str | None = None,
+    test_command: str | None = None,
 ) -> str:
     """Start a background Gemini subagent job and get a job id back immediately.
 
@@ -214,6 +216,10 @@ def gemini_task(
       network, no git). Its changes never reach the repo by themselves: review
       them with gemini_diff, then gemini_approve (creates branch gemini/<id>)
       or gemini_reject. One coder job per repository at a time.
+      Optional `test_command` (one line, e.g. "uv run pytest -q"): Gemini runs it
+      in the sandbox when done and reports the result, shown by gemini_diff.
+      Not happy with the diff? Send it back with gemini_revise instead of
+      rejecting it.
     Every job runs in the sandbox. Up to max_parallel_jobs run at once; extra jobs wait in a queue.
     You can start several jobs in a row to work in parallel. Check progress
     with gemini_jobs and fetch output with gemini_result.
@@ -223,7 +229,8 @@ def gemini_task(
         task = gemini.check_prompt(task, "Task")
         reason = _reason(reason)
         thread = store.check_thread(thread)
-        job = jobs.create(role, task, path, chosen, thread, AGENT, depth, cfg["job_timeout_min"])
+        job = jobs.create(role, task, path, chosen, thread, AGENT, depth, cfg["job_timeout_min"],
+                          test_command=test_command)
         store.append(AGENT, f"[job {job['id']} {role}] started (why: {reason}): {task}"[: store.MAX_TEXT], thread)
     note = ""
     if job.get("repo"):
@@ -309,9 +316,21 @@ def gemini_diff(job_id: str) -> str:
     if not info.get("changed"):
         return f"{jobs.summary_line(job)}\nNo changes."
     risks = "\n".join(f"- {r}" for r in info.get("risks") or []) or "- none"
+    rounds = ""
+    if info.get("since_previous"):
+        rounds = (f"Round {info.get('round')}: the diff below holds all rounds together. "
+                  f"Changed in this round:\n{info['since_previous']}\n")
+    _, text = jobs.result(job_id)
+    report = jobs.test_report(text)
+    tests = ""
+    if job.get("test_command"):
+        tests = ("\nTest result, as REPORTED BY GEMINI (the bridge did not run or verify it; "
+                 "run the tests yourself after approving):\n"
+                 + untrusted("gemini", report or "(Gemini's reply has no '## Test result' section.)") + "\n")
     return (f"{jobs.summary_line(job)}\nBase: {job['repo']['base'][:10]}  Commit: {info['commit'][:10]}\n"
-            f"Risk flags (computed by the bridge, trustworthy):\n{risks}\n\n"
-            f"Files:\n{info.get('stat', '')}\n" + untrusted("gemini_diff", patch))
+            f"Risk flags (computed by the bridge, trustworthy):\n{risks}\n\n{rounds}"
+            f"Files:\n{info.get('stat', '')}{tests}\n" + untrusted("gemini_diff", patch)
+            + "\nNext: gemini_approve, gemini_revise with concrete feedback, or gemini_reject.")
 
 
 def gemini_approve(job_id: str) -> str:
@@ -325,6 +344,27 @@ def gemini_approve(job_id: str) -> str:
         store.append(AGENT, f"[job {job_id} coder] approved as branch {job['branch']}", job.get("thread"))
     return (f"Approved. The changes are on branch {job['branch']} in {job['path']}. "
             f"To merge: git -C {job['path']} merge {job['branch']}")
+
+
+def gemini_revise(job_id: str, feedback: str) -> str:
+    """Send a coder job back to Gemini with your review feedback, instead of rejecting it.
+
+    Gemini continues in the same workspace (and, when possible, the same
+    conversation) and makes the requested changes; the job runs again in the
+    background. Wait with gemini_wait, then review gemini_diff again: it shows
+    all rounds together, plus what changed in the latest round. Approving still
+    brings in one commit with every round. Be concrete: name files, lines and
+    what must change. Only for the scope the user approved; at most
+    max_revisions rounds per job.
+    """
+    with _friendly_errors():
+        cfg, _, _ = _gemini_preflight(None)
+        feedback = gemini.check_prompt(feedback, "Feedback")
+        job = jobs.revise(job_id, feedback, cfg["max_revisions"])
+        store.append(AGENT, f"[job {job_id} coder] revision round {job['round']}: {feedback}"[: store.MAX_TEXT],
+                     job.get("thread"))
+    return (f"Job {job_id} is back with Gemini for round {job['round']}. "
+            "Use gemini_wait, then gemini_diff to review again.")
 
 
 def gemini_reject(job_id: str) -> str:
@@ -372,7 +412,7 @@ if AGENT == "gemini":
 # The Gemini-calling tools are only available to Claude (the orchestrator)
 if AGENT == "claude":
     for _tool in (gemini_ask, gemini_task, gemini_wait, gemini_jobs, gemini_result, gemini_cancel,
-                  gemini_diff, gemini_approve, gemini_reject):
+                  gemini_diff, gemini_approve, gemini_revise, gemini_reject):
         mcp.tool()(_tool)
 
 

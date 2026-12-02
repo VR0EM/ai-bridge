@@ -38,7 +38,8 @@ def test_gemini_does_not_get_the_orchestrator_tools():
     names, _ = run_tools("gemini", [])
     assert set(names) == {"post_note", "read_notes", "bridge_status", "claude_ask"}
     names, _ = run_tools("claude", [])
-    assert {"gemini_ask", "gemini_task", "gemini_wait", "gemini_jobs", "gemini_result", "gemini_cancel"} <= set(names)
+    assert {"gemini_ask", "gemini_task", "gemini_wait", "gemini_jobs", "gemini_result", "gemini_cancel",
+            "gemini_diff", "gemini_approve", "gemini_revise", "gemini_reject"} <= set(names)
     assert "claude_ask" not in names
 
 
