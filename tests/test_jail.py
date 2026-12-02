@@ -93,6 +93,38 @@ def test_mcp_overlay_starts_our_server_through_the_broker(fake_linux, fake_agy, 
     assert srv["env"] == {"AI_BRIDGE_AGENT": "gemini", broker.ENV: env[broker.ENV]}
 
 
+def test_symlink_chain_follows_links_in_folders_too(tmp_path):
+    """Like uv: venv/bin/python -> .../cpython-3.13 (a link) /bin/python3.13 -> cpython-3.13.5."""
+    real = tmp_path / "cpython-3.13.5" / "bin"
+    real.mkdir(parents=True)
+    (real / "python3.13").write_text("")
+    (tmp_path / "cpython-3.13").symlink_to(tmp_path / "cpython-3.13.5")
+    (tmp_path / "venv").mkdir()
+    (tmp_path / "venv" / "python").symlink_to(tmp_path / "cpython-3.13" / "bin" / "python3.13")
+    (tmp_path / "rel").symlink_to("venv/python")
+    chain = [(t, Path(link).name) for t, link in jail.symlink_chain(tmp_path / "rel")]
+    assert chain == [("venv/python", "rel"),
+                     (str(tmp_path / "cpython-3.13" / "bin" / "python3.13"), "python"),
+                     (str(tmp_path / "cpython-3.13.5"), "cpython-3.13")]
+
+
+def test_the_jail_recreates_links_on_the_way_to_agy(fake_linux, tmp_path):
+    home = Path.home()
+    real = home / ".local" / "share" / "agy-1.5" / "agy"
+    real.parent.mkdir(parents=True)
+    real.write_text("")
+    (home / ".local" / "share" / "agy").symlink_to(real.parent)
+    (home / ".local" / "bin").mkdir(parents=True)
+    (home / ".local" / "bin" / "agy").symlink_to(home / ".local" / "share" / "agy" / "agy")
+    work = store.ensure_dir(tmp_path / "w")
+    with launch.agy([str(home / ".local" / "bin" / "agy")], cwd=work, depth=0) as (argv, _):
+        m = mounts(argv)
+    assert ("--ro-bind", str(real.parent.resolve()), str(real.parent)) in m
+    assert ("--symlink", str(home / ".local" / "share" / "agy" / "agy"),
+            str(home / ".local" / "bin" / "agy")) in m
+    assert ("--symlink", str(real.parent), str(home / ".local" / "share" / "agy")) in m
+
+
 def test_read_only_roles_get_a_read_only_folder(fake_linux, tmp_path):
     work = store.ensure_dir(tmp_path / "w")
     with launch.agy(["agy"], cwd=work, depth=0, cwd_writable=False) as (argv, _):
