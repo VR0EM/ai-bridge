@@ -109,7 +109,8 @@ def run(job_id: str) -> int:
 
     try:
         with launch.agy(args, cwd=Path(job["cwd"]), depth=int(job["depth"]), cfg=cfg,
-                        cwd_writable=job["role"] not in jobs.READ_ONLY_ROLES) as (argv, env):
+                        cwd_writable=job["role"] not in jobs.READ_ONLY_ROLES,
+                        role=job["role"]) as (argv, env):
             _agy = subprocess.Popen(argv, cwd=job["cwd"], env=env,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True, start_new_session=True)

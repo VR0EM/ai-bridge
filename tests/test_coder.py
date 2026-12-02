@@ -95,6 +95,10 @@ def test_coder_settings_allow_commands_but_no_web(fake_agy, repo):
     assert "command(*)" not in settings["permissions"]["deny"]
     assert "read_url(*)" in settings["permissions"]["deny"]
     assert settings["sandboxProxy"]["http"]["address"] == "127.0.0.1:9"
+    # agy has no permission rule for search_web: the coder runs as an agent without it
+    assert args[args.index("--agent") + 1] == "ai-bridge-coder"
+    assert "tools: [read_file, edit_file, write_file, run_command, manage_task]" in call["agent"]
+    assert not Path(args[args.index("--add-dir") + 1]).exists()  # cleaned up after the run
 
 
 def test_no_changes_and_reject(fake_agy, repo):
