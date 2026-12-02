@@ -87,6 +87,23 @@ def _python_paths() -> list[Path]:
     return sorted(paths)
 
 
+def symlink_chain(path: Path) -> list[tuple[str, str]]:
+    """Every symlink met while resolving `path`, also in its folders: (target as written, link)."""
+    links: list[tuple[str, str]] = []
+    todo = list(Path(os.path.abspath(path)).parts[1:])
+    cur = Path("/")
+    while todo and len(links) < 40:  # 40: like the kernel's loop limit
+        cur = cur / todo.pop(0)
+        if not cur.is_symlink():
+            continue
+        target = os.readlink(cur)
+        links.append((target, str(cur)))
+        base = Path(target) if os.path.isabs(target) else cur.parent / target
+        todo = list(Path(os.path.normpath(base)).parts[1:]) + todo
+        cur = Path("/")
+    return links
+
+
 def _covered(path: Path, mounts: list[Path]) -> bool:
     return any(path == m or m in path.parents for m in mounts)
 
@@ -138,8 +155,15 @@ def build(argv: list[str], *, cwd: Path, cwd_writable: bool, ro_files: list[Path
     for p in code:
         if not _covered(p, system):
             out += ["--ro-bind", _safe_mount(p), str(p)]
-    if program != real and not _covered(program.parent, system + code):
-        out += ["--symlink", str(real), str(program)]  # same path inside the jail
+    # Recreate the symlinks on the way to agy and Python (e.g. ~/.local/bin/agy, or uv's
+    # cpython-3.13-... -> cpython-3.13.x-...), so they start by the same paths in the jail
+    made: set[str] = set()
+    for start in [program, Path(sys.executable), Path(sys.prefix), Path(sys.base_prefix)]:
+        for target, link in symlink_chain(start):
+            if link in made or link in MERGED_USR or _covered(Path(link), system + code):
+                continue
+            made.add(link)
+            out += ["--symlink", target, link]
     for f in ro_files:
         out += ["--ro-bind", _safe_mount(f), str(f)]
     for p in extra_ro:
