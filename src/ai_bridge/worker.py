@@ -90,7 +90,8 @@ def run(job_id: str) -> int:
 
     d = jobs.job_dir(job_id)
     is_coder = job["role"] == "coder"
-    if is_coder:
+    revisions = job.get("revisions") or []
+    if is_coder and not revisions:  # a revision continues in the existing workspace
         coder.prepare(d, job["path"], job["repo"]["base"])
     settings_file = sandbox.write_settings(
         d / "settings.json",
@@ -99,10 +100,11 @@ def run(job_id: str) -> int:
     )
     timeout_s = int(job["timeout_min"]) * 60
     listing = jobs.file_listing(job["path"]) if job["role"] in jobs.LISTING_ROLES else None
+    prompt, conversation = jobs.prompt_for(job, listing)
     args = gemini.build_args(
-        jobs.build_prompt(job["role"], job["task"], listing),
-        model=job["model"], timeout_s=timeout_s, settings_file=settings_file,
+        prompt, model=job["model"], timeout_s=timeout_s, settings_file=settings_file,
         mode="plan" if job["role"] in jobs.READ_ONLY_ROLES else "accept-edits",
+        conversation_id=conversation,
     )
 
     try:
@@ -139,17 +141,20 @@ def run(job_id: str) -> int:
         return 0
     changes = None
     if is_coder:
-        changes = coder.finalize(d, job["repo"]["base"], job_id)
+        changes = coder.finalize(d, job["repo"]["base"], job_id,
+                                 previous=revisions[-1]["previous_commit"] if revisions else None,
+                                 round_=int(job.get("round") or 1))
         if not changes["changed"]:
             warning = (warning + "; " if warning else "") + "Gemini made no changes."
     store.atomic_write(d / "result.md", parsed["response"])
     job = jobs.update(job_id, only_if_active=True, status="done", finished=jobs.now(),
                       usage=parsed["usage"], warning=warning, coder=changes,
-                      conversation_id=parsed["conversation_id"])
+                      conversation_id=parsed["conversation_id"] or job.get("conversation_id"))
     if job["status"] == "done":
         first = parsed["response"].strip().splitlines()
         extra = " Waiting for Claude's review (gemini_diff)." if changes and changes["changed"] else ""
-        log_note(job, "done" + (" (with warning)" if warning else "") + "." + extra + " "
+        label = f"round {job['round']} done" if int(job.get("round") or 1) > 1 else "done"
+        log_note(job, label + (" (with warning)" if warning else "") + "." + extra + " "
                  + (first[0][:300] if first else ""))
     return 0
 

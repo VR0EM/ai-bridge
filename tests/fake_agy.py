@@ -1,6 +1,8 @@
 """Fake agy for tests. Behaviour depends on words in the prompt:
 SLEEP<n>  wait n seconds first      FAIL     exit 1 without a result
 PARTIAL   answer, then status ERROR  EMPTYERR status ERROR without an answer
+ROUNDEDIT append a line to main.py (a coder's revision round)
+A prompt asking for a test command gets a '## Test result' section in the answer.
 It records its arguments, environment and cwd in $AI_BRIDGE_HOME/fake_agy.log.
 """
 import json
@@ -75,7 +77,12 @@ if "EDIT" in prompt:
         with open("run.sh", "w") as f:
             f.write("#!/bin/sh\necho hi\n")
         os.chmod("run.sh", 0o755)
+if "ROUNDEDIT" in prompt:
+    with open("main.py", "a") as f:
+        f.write("print('revised')\n")
 status, response, error = "SUCCESS", "Fake answer\nVERDICT: APPROVE", None
+if "run this test command once" in prompt:
+    response += "\n\n## Test result\nuv run pytest -q: exit 0\n3 passed"
 if "Reply with exactly: OK" in prompt:
     response = "OK"
 if "PARTIAL" in prompt:

@@ -105,6 +105,25 @@ ROLE_PROMPTS = {
     ),
 }
 
+MAX_TEST_COMMAND = 300
+TEST_INSTRUCTION = (
+    "\n\nWhen your changes are done, run this test command once in the terminal: {command}\n"
+    "End your reply with a section '## Test result' that contains the exact command, "
+    "its exit code and the last 30 lines of its output (or why it could not run)."
+)
+REVISE_PROMPT = (
+    "Claude reviewed your changes and asks for revision round {round}. The current "
+    "directory still contains your previous changes. Make the requested changes, keep "
+    "the rest of your work, and stay within the original request. Reply like before: "
+    "what you changed in this round and why (per file), how to test it, and anything "
+    "you could not do.\n\nClaude's feedback:\n{feedback}"
+)
+# Without the earlier conversation (agy could not save it), Gemini gets the whole story
+REVISE_FRESH_PROMPT = (
+    "You worked on the change request below before; the current directory contains "
+    "your previous changes.\n\nOriginal change request:\n{task}\n\n"
+)
+
 # Popen objects of workers started by this process, so they get reaped
 _children: list[subprocess.Popen] = []
 _children_lock = threading.Lock()
@@ -181,8 +200,8 @@ def refresh(job: dict) -> dict:
         return job
     if worker_alive(job["id"]):
         return job
-    created = datetime.fromisoformat(job["created"])
-    if not job.get("worker_started") and datetime.now(timezone.utc) - created < START_GRACE:
+    queued = datetime.fromisoformat(job.get("queued") or job["created"])
+    if not job.get("worker_started") and datetime.now(timezone.utc) - queued < START_GRACE:
         return job  # worker is still starting up
     return update(job["id"], only_if_active=True, status="failed", finished=now(),
                   error="Worker process stopped unexpectedly.")
@@ -260,10 +279,22 @@ def build_prompt(role: str, task: str, listing: str | None = None) -> str:
     return prompt + task
 
 
+def check_test_command(command: str | None, role: str) -> str | None:
+    command = (command or "").strip()
+    if not command:
+        return None
+    if role != "coder":
+        raise ValueError("test_command is only for coder jobs.")
+    if len(command) > MAX_TEST_COMMAND or not command.isprintable():
+        raise ValueError(f"test_command must be one line of at most {MAX_TEST_COMMAND} characters.")
+    return command
+
+
 def create(role: str, task: str, path: str | None, model: str, thread: str | None,
-           requested_by: str, depth: int, timeout_min: int) -> dict:
+           requested_by: str, depth: int, timeout_min: int, test_command: str | None = None) -> dict:
     if role not in ROLES:
         raise ValueError(f"Unknown role {role!r}. Choose from: {', '.join(sorted(ROLES))}.")
+    test_command = check_test_command(test_command, role)
     cwd = check_review_path(path, role) if role in PATH_ROLES else None
     repo_info = None
     if role == "coder":
@@ -292,7 +323,17 @@ def create(role: str, task: str, path: str | None, model: str, thread: str | Non
         "requested_by": requested_by, "depth": depth, "timeout_min": timeout_min,
         "status": "queued", "created": now(), "started": None, "finished": None,
         "pid": None, "worker_started": False, "error": None, "warning": None, "usage": None,
+        "test_command": test_command, "round": 1, "revisions": [],
     }
+    with _lock(job_id):
+        _write(job)
+    return _spawn(job)
+
+
+def _spawn(job: dict) -> dict:
+    """Start the worker for a queued job (new, or a coder job being revised)."""
+    job_id = job["id"]
+    d = job_dir(job_id)
     reap()
     # Hold the job lock until the pid is recorded: the worker waits for it.
     with _lock(job_id):
@@ -386,6 +427,60 @@ def approve(job_id: str) -> dict:
     branch = coder.approve(job_dir(job_id), job["path"], info["commit"], job_id)
     coder.cleanup(job_dir(job_id))
     return update(job_id, status="approved", branch=branch, finished=now())
+
+
+def revise(job_id: str, feedback: str, max_revisions: int) -> dict:
+    """Send a coder job back to Gemini with Claude's feedback, in the same workspace."""
+    job = _coder_job(job_id)
+    if job["status"] not in {"done", "failed", "cancelled"}:
+        raise ValueError(f"Only a finished, failed or cancelled coder job can be revised "
+                         f"(status: {job['status']}).")
+    if not coder.paths(job_dir(job_id))[1].is_dir():
+        raise ValueError("This job has no workspace anymore; start a new coder job.")
+    done = len(job.get("revisions") or [])
+    if done >= max_revisions:
+        raise ValueError(f"This job was already revised {done} time(s) (max_revisions). "
+                         "Approve or reject it, or start a new coder job.")
+    busy = [j for j in active_jobs() if j["role"] == "coder" and j.get("path") == job["path"]]
+    if busy:
+        raise ValueError(f"Job {busy[0]['id']} is already coding in this repository.")
+    with _lock(job_id):
+        job = _read(job_id)
+        if job["status"] not in {"done", "failed", "cancelled"}:
+            raise ValueError(f"Cannot revise a job with status {job['status']}.")
+        info = job.get("coder") or {}
+        job["revisions"] = [*(job.get("revisions") or []),
+                            {"feedback": feedback, "requested": now(), "previous_commit": info.get("commit")}]
+        job.update(round=len(job["revisions"]) + 1, status="queued", queued=now(), started=None,
+                   finished=None, pid=None, worker_started=False, error=None, warning=None)
+        _write(job)
+    return _spawn(job)
+
+
+def prompt_for(job: dict, listing: str | None = None) -> tuple[str, str | None]:
+    """The prompt for this run of the job, and the agy conversation to continue (if any)."""
+    test = TEST_INSTRUCTION.format(command=job["test_command"]) if job.get("test_command") else ""
+    revisions = job.get("revisions") or []
+    if not revisions:
+        return build_prompt(job["role"], job["task"], listing) + test, None
+    feedback = REVISE_PROMPT.format(round=job.get("round", len(revisions) + 1),
+                                    feedback=revisions[-1]["feedback"]) + test
+    conversation = job.get("conversation_id")
+    if conversation:
+        return feedback, conversation
+    return ROLE_PROMPTS["coder"].rsplit("\n\n", 1)[0] + "\n\n" + \
+        REVISE_FRESH_PROMPT.format(task=job["task"]) + feedback, None
+
+
+def test_report(result_text: str | None) -> str | None:
+    """The '## Test result' section of Gemini's reply, if it has one."""
+    if not result_text:
+        return None
+    marker = "## Test result"
+    i = result_text.rfind(marker)
+    if i < 0:
+        return None
+    return result_text[i:].strip()[:4000]
 
 
 def reject(job_id: str) -> dict:
