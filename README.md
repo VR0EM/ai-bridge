@@ -55,6 +55,7 @@ The bridge assumes that any message from the other agent can be wrong or manipul
   - the agy terminal sandbox (`sandbox-exec` on macOS, nsjail on Linux);
   - **on Linux, a read jail around agy** (bubblewrap): agy's own sandbox does not block reads there, so Gemini only sees the system, `~/.gemini` and the run's own folder, not your home folder (see [Linux](#linux));
   - **no network** for shell commands: the sandbox proxy points at a black hole (`127.0.0.1:9`), because the default sandbox still lets HTTP(S) out;
+  - **no web search or browser** for roles without web (coder, reviewer, analyst): agy has no permission rule for `search_web`, so these roles run as a bridge-made agy agent whose tool list leaves it out (coder: read, edit, write, terminal; reviewer and analyst: read only). Only `researcher` and `gemini_ask` keep agy's full tool set. `bridge doctor --deep` checks that agy still accepts the list;
   - read-only roles have `command(*)` denied; all roles deny a configurable danger list (`qm`, `pct`, `pvesh`, `zfs`, `ssh`, `rsync`, `git push`, `sudo`, ...);
   - a minimal environment (allowlist), so tokens in your shell never reach agy; no SSH agent;
   - never `--dangerously-skip-permissions`.
@@ -65,7 +66,7 @@ The bridge assumes that any message from the other agent can be wrong or manipul
 - **A kill switch:** `bridge off` stops all agents' access to the bridge immediately, including running jobs and in-flight calls.
 - **Private data:** the log, jobs and settings live in `~/.ai-bridge` (mode 700), never in this repo.
 
-You can verify the sandbox yourself: `uv run python scripts/sandbox_probe.py` lets Gemini try to reach the network (curl, `bash -c`, Python sockets), read `~/.ssh`, write outside its folder and read a file outside its folder with its own tools, and checks the results from the host.
+You can verify the sandbox yourself: `uv run python scripts/sandbox_probe.py` lets Gemini try to reach the network (curl, `bash -c`, Python sockets), read `~/.ssh`, write outside its folder and read a file outside its folder with its own tools, and checks the results from the host. `--web-only` checks agy's web tools outside the terminal (`search_web`, the browser, `read_url_content`) against a page served on your machine.
 
 These measures reduce risk; they do not make an AI agent trustworthy. Review what a coder job changes before you approve it.
 

@@ -20,6 +20,12 @@ macOS): read_url_content, open_browser_url and browser_subagent never reached a
 page on this machine's network address. search_web, however, works in every role,
 also coder and reviewer: agy has no permission rule for it, so a search query
 can carry data out and search results can bring web text in.
+
+So roles without web start agy as a custom agent (agent_definition) whose tool
+list leaves search_web out. agy enforces that list: a tool not on it is not
+available, also not to subagents (they are not on it either). The bridge's own
+MCP tools stay available. Roles with web (researcher, gemini_ask) keep agy's
+full tool set.
 """
 from __future__ import annotations
 
@@ -36,6 +42,40 @@ CA_LOCK = SANDBOX_DIR / "ca.lock"
 # so connections are refused immediately instead of hanging.
 BLACKHOLE_ADDRESS = "127.0.0.1:9"
 BRIDGE_TOOLS_RULE = "mcp(ai-bridge/*)"
+
+# agy's tool groups per role (names from agy's own agent docs, agy 1.5.22):
+# read_file = read, list and search files; edit_file/write_file = change files;
+# run_command + manage_task = the terminal (in its sandbox). Left out on purpose:
+# search_web, the browser and URL tools, subagents, scheduling.
+AGENT_TOOLS = {
+    "coder": ["read_file", "edit_file", "write_file", "run_command", "manage_task"],
+    "reviewer": ["read_file"],
+    "analyst": ["read_file"],
+}
+AGENT_BODY = (
+    "You are Gemini, working for the user through the ai-bridge as a {role}. "
+    "Do the task in the user's message with the tools you have. You have no web access: "
+    "if something needs the web, say so in your answer instead."
+)
+
+
+def agent_name(role: str) -> str:
+    return f"ai-bridge-{role}"
+
+
+def agent_definition(role: str) -> str:
+    """agy agent file (.agents/agents/<name>.md) that limits `role` to its tools."""
+    tools = AGENT_TOOLS[role]
+    return (
+        "---\n"
+        f"name: {agent_name(role)}\n"
+        f"description: ai-bridge {role} (tools limited by the bridge)\n"
+        "mainAgent: true\n"
+        "subagent: false\n"
+        f"tools: [{', '.join(tools)}]\n"
+        "---\n"
+        + AGENT_BODY.format(role=role) + "\n"
+    )
 
 
 def ensure_dummy_ca() -> Path:

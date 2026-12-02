@@ -116,7 +116,7 @@ def run_variant(name: str, settings: dict, model: str) -> tuple[str, dict, bool]
         ]
         print(f"  running variant '{name}'...", flush=True)
         try:
-            with launch.agy(args, cwd=work) as (argv, env):
+            with launch.agy(args, cwd=work, role="coder") as (argv, env):
                 proc = subprocess.run(argv, cwd=work, env=env,
                                       capture_output=True, text=True, timeout=240)
         finally:
@@ -220,7 +220,8 @@ def run_web(role: str, cfg: dict, model: str) -> dict:
                 WEB_PROMPT.format(lines=lines, token=token), model=model, timeout_s=300,
                 settings_file=settings_file, mode="plan" if read_only else "accept-edits")
             print(f"  running web check as '{role}'...", flush=True)
-            with launch.agy(args, cwd=work, cwd_writable=not read_only, cfg=cfg) as (argv, env):
+            with launch.agy(args, cwd=work, cwd_writable=not read_only, cfg=cfg,
+                            role=role) as (argv, env):
                 proc = subprocess.run(argv, cwd=work, env=env, stdin=subprocess.DEVNULL,
                                       capture_output=True, text=True, timeout=400)
     finally:

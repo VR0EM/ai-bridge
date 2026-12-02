@@ -200,24 +200,32 @@ def deep_checks() -> list[tuple[str, str, str, str]]:
     agy = installer.find("agy")
     if agy:
         cfg = config.load()
-        for label, extra in [("Gemini answers", {}), ("Gemini answers in an untrusted folder",
-                                                       {"trustedWorkspaces": []})]:
+        for label, extra, role in [
+            ("Gemini answers", {}, None),
+            ("Gemini answers in an untrusted folder", {"trustedWorkspaces": []}, None),
+            # agy refuses to start if a tool in the role's list no longer exists
+            ("Gemini starts with the coder's tool list (no search_web)", {}, "coder"),
+        ]:
             with tempfile.TemporaryDirectory(prefix="ai-bridge-doctor-") as tmp:
-                settings = {**sandbox.agy_settings(cfg["deny_commands"], read_only=True, web=False), **extra}
+                settings = {**sandbox.agy_settings(cfg["deny_commands"], read_only=role is None,
+                                                   web=False), **extra}
                 sf = sandbox.write_settings(Path(tmp) / "settings.json", settings)
                 work = Path(tmp) / "work"
                 work.mkdir()
                 args = gemini.build_args("Reply with exactly: OK", model=cfg["gemini_model"],
                                          timeout_s=90, settings_file=sf)
                 try:
-                    with launch.agy(args, cwd=work, cfg=cfg) as (argv, env):
+                    with launch.agy(args, cwd=work, cfg=cfg, role=role) as (argv, env):
                         r = subprocess.run(argv, cwd=work, env=env, capture_output=True,
                                            text=True, timeout=150)
                     p = gemini.parse_stream(r.stdout)
                     good = "OK" in p["response"]
+                    hint = ("agy may have renamed a tool: update AGENT_TOOLS in ai_bridge/sandbox.py"
+                            if role and "registry" in str(p.get("error"))
+                            else "run: agy  (to log in), then try again")
                     out.append((OK if good else FAIL, label,
                                 "answered" if good else f"status {p['status']}: {p.get('error')}",
-                                "" if good else "run: agy  (to log in), then try again"))
+                                "" if good else hint))
                 except (gemini.GeminiError, subprocess.TimeoutExpired, OSError) as e:
                     out.append((FAIL, label, str(e)[:200], "run: agy  (to log in), then try again"))
     claude = installer.find("claude")
