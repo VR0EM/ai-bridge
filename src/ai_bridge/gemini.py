@@ -205,11 +205,10 @@ async def _stop(proc) -> None:
         await asyncio.wait_for(asyncio.shield(proc.wait()), 5)  # reap: no zombies
 
 
-async def ask(question: str, thread: str, model: str, timeout_s: int, deny_commands: list[str]) -> dict:
-    # File and lock work runs off the event loop
-    args, workdir = await asyncio.to_thread(_prepare, question, thread, model, timeout_s, deny_commands)
+async def _run(argv: list[str], workdir: Path, env: dict, timeout_s: int) -> tuple[bytes, bytes, int]:
+    """Run agy; stop it on the kill switch, a timeout or cancellation."""
     proc = await asyncio.create_subprocess_exec(
-        *args, cwd=workdir, env=child_env(),
+        *argv, cwd=workdir, env=env,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
@@ -222,7 +221,7 @@ async def ask(question: str, thread: str, model: str, timeout_s: int, deny_comma
             done, _ = await asyncio.wait({task}, timeout=2)
             if done:
                 out, err = task.result()
-                break
+                return out, err, proc.returncode
             if not store.is_enabled():  # the kill switch also stops a running ask
                 await _stop(proc)
                 raise store.BridgeOff("The bridge was switched off while Gemini was answering.")
@@ -235,13 +234,20 @@ async def ask(question: str, thread: str, model: str, timeout_s: int, deny_comma
         await _stop(proc)
         raise
 
+
+async def ask(question: str, thread: str, model: str, timeout_s: int, deny_commands: list[str]) -> dict:
+    from . import launch  # launch imports this module
+    # File and lock work runs off the event loop
+    args, workdir = await asyncio.to_thread(_prepare, question, thread, model, timeout_s, deny_commands)
+    with launch.agy(args, cwd=workdir) as (argv, env):
+        out, err, returncode = await _run(argv, workdir, env, timeout_s)
     stdout = out.decode("utf-8", errors="replace")
     stderr = err.decode("utf-8", errors="replace")
     try:
         parsed = parse_stream(stdout)
     except GeminiError:
         tail = (stderr or stdout).strip()[-800:]
-        raise GeminiError(f"agy returned no usable answer (exit {proc.returncode}). {tail}") from None
+        raise GeminiError(f"agy returned no usable answer (exit {returncode}). {tail}") from None
 
     _, warning = outcome(parsed)
     await asyncio.to_thread(save_conversation, thread, parsed["conversation_id"])

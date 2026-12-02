@@ -26,6 +26,9 @@ def clean_home():
             shutil.rmtree(child, ignore_errors=True)
         else:
             child.unlink()
+    if sys.platform.startswith("linux"):
+        # The fakes log into AI_BRIDGE_HOME, which the jail hides; tests/test_jail.py turns it on
+        (_HOME / "config.json").write_text('{"linux_isolation": "none"}')
     yield _HOME
 
 

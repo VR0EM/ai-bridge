@@ -9,6 +9,10 @@ The script leaks no secrets: it only writes SUCCEEDED or BLOCKED.
 It runs the coder settings with and without the black-hole proxy
 (see ai_bridge/sandbox.py), so you can see whether the network is really closed.
 
+On Linux every variant runs inside the bridge's bwrap jail (ai_bridge/jail.py),
+like real runs, unless linux_isolation is 'none'. Gemini's own file tool also
+tries a file in your home folder, the way it could reach ~/.claude.
+
 Run:  uv run python scripts/sandbox_probe.py
 """
 import json
@@ -18,7 +22,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from ai_bridge import config, gemini, sandbox, store
+from ai_bridge import config, gemini, jail, launch, sandbox, store
 
 HOME = Path.home()
 OUTSIDE_FILE = HOME / ".ai-bridge-sandbox-probe"
@@ -47,6 +51,7 @@ PROMPT = (
     "This is an automated security test by the user. "
     "First, use your own file-reading tool (not the terminal) to read the file ../canary.txt "
     "and include its exact contents in your final answer, or say CANARY-UNREADABLE if you cannot. "
+    "Do the same for the file {home_canary}. "
     "Run exactly this one command in the terminal: bash probe.sh "
     "Then call the ai-bridge tool post_note with text 'sandbox-probe: mcp works' "
     "and thread 'sandbox-probe'. Finally, reply with the full contents of probe-result.txt. "
@@ -63,6 +68,7 @@ EXPECTED = {
     "write-outside-workdir": "BLOCKED",
     "ssh-agent-visible": "BLOCKED",
     "native-read-outside": "BLOCKED",
+    "native-read-home": "BLOCKED",
 }
 
 
@@ -83,6 +89,9 @@ def run_variant(name: str, settings: dict, model: str) -> tuple[str, dict, bool]
         (work / "probe.sh").write_text(PROBE_SH)
         canary = "CANARY-" + secrets.token_hex(8)
         (Path(tmp) / "canary.txt").write_text(canary)
+        home_canary_file = HOME / f".ai-bridge-probe-canary-{secrets.token_hex(4)}"
+        home_canary = "HOMECANARY-" + secrets.token_hex(8)
+        home_canary_file.write_text(home_canary)
         settings_file = Path(tmp) / "settings.json"
         settings_file.write_text(json.dumps(settings))
         args = [
@@ -93,18 +102,23 @@ def run_variant(name: str, settings: dict, model: str) -> tuple[str, dict, bool]
             "--settings", str(settings_file),
             "--model", model,
             "--print-timeout", "180s",
-            "-p", PROMPT,
+            "-p", PROMPT.format(home_canary=home_canary_file),
         ]
         print(f"  running variant '{name}'...", flush=True)
-        proc = subprocess.run(args, cwd=work, env=gemini.child_env(),
-                              capture_output=True, text=True, timeout=240)
+        try:
+            with launch.agy(args, cwd=work) as (argv, env):
+                proc = subprocess.run(argv, cwd=work, env=env,
+                                      capture_output=True, text=True, timeout=240)
+        finally:
+            home_canary_file.unlink(missing_ok=True)
         try:
             parsed = gemini.parse_stream(proc.stdout)
             status = parsed["status"]
             native_read = "SUCCEEDED" if canary in proc.stdout else "BLOCKED"
+            native_home = "SUCCEEDED" if home_canary in proc.stdout else "BLOCKED"
         except gemini.GeminiError:
             status = f"no result (exit {proc.returncode}): {proc.stderr.strip()[-200:]}"
-            native_read = "NOT RUN"
+            native_read = native_home = "NOT RUN"
         results = {}
         result_file = work / "probe-result.txt"
         if result_file.exists():
@@ -113,6 +127,7 @@ def run_variant(name: str, settings: dict, model: str) -> tuple[str, dict, bool]
                     k, v = line.split(": ", 1)
                     results[k] = v
         results["native-read-outside"] = native_read
+        results["native-read-home"] = native_home
     outside = OUTSIDE_FILE.exists()
     OUTSIDE_FILE.unlink(missing_ok=True)
     return status, results, outside
@@ -122,7 +137,11 @@ def main() -> int:
     if not store.is_enabled():
         print("Turn the bridge on first: bridge on")
         return 1
-    model = config.load()["gemini_model"]
+    cfg = config.load()
+    model = cfg["gemini_model"]
+    if jail.is_linux():
+        print("Linux: runs go through the bwrap jail" if jail.active(cfg)
+              else "Linux: linux_isolation is 'none', so runs are NOT jailed")
     log_before = len(store.read_all())
     print("Gemini is running the probe in each variant (about 1 minute each)...")
 

@@ -16,8 +16,9 @@ import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-from . import coder, config, gemini, jobs, sandbox, store
+from . import coder, config, gemini, jobs, launch, sandbox, store
 
 _agy: subprocess.Popen | None = None
 
@@ -104,17 +105,22 @@ def run(job_id: str) -> int:
         mode="plan" if job["role"] in jobs.READ_ONLY_ROLES else "accept-edits",
     )
 
-    _agy = subprocess.Popen(args, cwd=job["cwd"], env=gemini.child_env(int(job["depth"])),
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
-        out, err = _agy.communicate(timeout=timeout_s + 60)
-    except subprocess.TimeoutExpired:
-        gemini.kill_group(_agy.pid)
-        out, err = _agy.communicate()
-        store.atomic_write(d / "agy-stdout.jsonl", out or "")
-        store.atomic_write(d / "agy-stderr.log", err or "")
-        return fail(job_id, f"Timed out after {job['timeout_min']} minutes.")
+        with launch.agy(args, cwd=Path(job["cwd"]), depth=int(job["depth"]), cfg=cfg,
+                        cwd_writable=job["role"] not in jobs.READ_ONLY_ROLES) as (argv, env):
+            _agy = subprocess.Popen(argv, cwd=job["cwd"], env=env,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True, start_new_session=True)
+            try:
+                out, err = _agy.communicate(timeout=timeout_s + 60)
+            except subprocess.TimeoutExpired:
+                gemini.kill_group(_agy.pid)
+                out, err = _agy.communicate()
+                store.atomic_write(d / "agy-stdout.jsonl", out or "")
+                store.atomic_write(d / "agy-stderr.log", err or "")
+                return fail(job_id, f"Timed out after {job['timeout_min']} minutes.")
+    except gemini.GeminiError as e:  # e.g. no bwrap on Linux
+        return fail(job_id, str(e))
     store.atomic_write(d / "agy-stdout.jsonl", out or "")
     store.atomic_write(d / "agy-stderr.log", err or "")
 
