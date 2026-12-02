@@ -274,8 +274,10 @@ def test_killing_a_jailed_run_stops_everything_in_it():
     use_config(linux_isolation="bwrap")
     marker = "aib-kill-marker-7f3a"
     work = store.ensure_dir(store.HOME / "work" / "killtest")
-    child = f"import time; time.sleep(300)  # {marker} child"
-    code = (f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {child!r}]); "
+    # The child's marker is put together at run time, so only the child's own
+    # command line contains "<marker>-child" (not the run's, nor bwrap's)
+    code = (f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', "
+            f"'import time; time.sleep(300)  # {marker}' + '-' + 'child']); "
             f"time.sleep(300)  # {marker}")
 
     def running(what=marker):
@@ -291,10 +293,10 @@ def test_killing_a_jailed_run_stops_everything_in_it():
     with launch.agy([sys.executable, "-c", code], cwd=work, depth=0) as (argv, env):
         proc = subprocess.Popen(argv, cwd=work, env=env, start_new_session=True)
         for _ in range(50):
-            if running(f"{marker} child"):
+            if running(f"{marker}-child"):
                 break
             time.sleep(0.1)
-        assert running(f"{marker} child") == 1  # the run started its child
+        assert running(f"{marker}-child") == 1  # the run started its child
         gemini.kill_group(proc.pid)
         proc.wait(10)
     for _ in range(50):
