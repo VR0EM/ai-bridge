@@ -84,6 +84,7 @@ def test_read_only_settings_deny_all_commands():
 
 def test_ask_end_to_end_with_fake_agy(fake_agy, monkeypatch):
     import asyncio
+
     from ai_bridge import store
     log = store.HOME / "fake_agy.log"
     monkeypatch.setenv("GITHUB_TOKEN", "secret")
