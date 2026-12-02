@@ -29,6 +29,7 @@ CA_LOCK = SANDBOX_DIR / "ca.lock"
 # Port 9 is the "discard" port; nothing listens there on a normal Mac,
 # so connections are refused immediately instead of hanging.
 BLACKHOLE_ADDRESS = "127.0.0.1:9"
+BRIDGE_TOOLS_RULE = "mcp(ai-bridge/*)"
 
 
 def ensure_dummy_ca() -> Path:
@@ -87,7 +88,9 @@ def agy_settings(deny_commands: list[str], *, read_only: bool, web: bool) -> dic
         "toolPermission": "proceed-in-sandbox",
         **no_network_settings(),
         "permissions": {
-            "allow": ["read_url(*)"] if web else [],
+            # Per-run allow rules replace the global ones, so the bridge's own
+            # tools (post_note, read_notes, claude_ask) must be allowed here too
+            "allow": [BRIDGE_TOOLS_RULE, *(["read_url(*)"] if web else [])],
             "deny": deny,
         },
     }
