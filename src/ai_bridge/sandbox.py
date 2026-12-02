@@ -14,6 +14,12 @@ throwaway self-signed one. Its private key is never stored.
 
 Read-only roles additionally get command(*) denied, so they cannot run shell
 commands at all.
+
+Web tools outside the terminal (scripts/sandbox_probe.py --web-only, agy 1.5.22,
+macOS): read_url_content, open_browser_url and browser_subagent never reached a
+page on this machine's network address. search_web, however, works in every role,
+also coder and reviewer: agy has no permission rule for it, so a search query
+can carry data out and search results can bring web text in.
 """
 from __future__ import annotations
 
