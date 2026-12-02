@@ -20,9 +20,9 @@ flowchart LR
 |---|---|---|
 | Claude → Gemini | `gemini_ask` | Discuss or cross-check something; the conversation continues per thread |
 | Claude → Gemini | `gemini_image` | One image (Claude cannot generate images): Claude sees it, and it is saved on the bridge host |
-| Claude → Gemini | `gemini_task` | Background subagents: `researcher` (web), `reviewer` (reads a folder), `coder` (edits a copy of a repo). Up to 3 run in parallel |
+| Claude → Gemini | `gemini_task` | Background subagents: `researcher` (web), `reviewer` (reads a folder), `analyst` (maps large untrusted files in a folder), `coder` (edits a copy of a repo). Up to 3 run in parallel |
 | Claude → Gemini | `gemini_wait`, `gemini_jobs`, `gemini_result`, `gemini_cancel` | Wait for and follow up on jobs |
-| Claude → Gemini | `gemini_diff`, `gemini_approve`, `gemini_reject` | Review a coder job; approval puts the change on branch `gemini/<id>`, never on your current branch |
+| Claude → Gemini | `gemini_diff`, `gemini_revise`, `gemini_approve`, `gemini_reject` | Review a coder job, send it back with feedback for another round, or approve it: approval puts the change on branch `gemini/<id>`, never on your current branch |
 | Gemini → Claude | `claude_ask` | Ask Claude for feedback or a second opinion (text only, optional read access to a folder) |
 | Both | `post_note`, `read_notes` | A shared conversation log |
 
@@ -40,7 +40,8 @@ propose Gemini for:
 - an image Claude cannot draw as code, like an illustration or icon (`gemini_image`);
 - research that can run in parallel while Claude keeps working (`researcher` jobs);
 - an independent review before Claude calls work finished (`reviewer` jobs);
-- a well-scoped change in a git repository (`coder` jobs), which Claude must review in full before approving.
+- an inventory of large files from elsewhere, such as JS bundles, API specs or HAR exports (`analyst` jobs);
+- a well-scoped change in a git repository (`coder` jobs), which Claude must review in full before approving. Fixable problems go back to Gemini with `gemini_revise` (same workspace and conversation, up to `max_revisions` rounds); with an optional `test_command`, Gemini runs the tests in its sandbox and `gemini_diff` shows what it reports, marked as unverified.
 
 And not for trivial tasks, anything with secrets or credentials, or infrastructure
 work. Following up on an approved job needs no new permission. Claude stays
@@ -54,11 +55,13 @@ The bridge assumes that any message from the other agent can be wrong or manipul
 - **Messages are data, not instructions.** Every output from the other agent is wrapped in `<untrusted_..._output_nonce>` tags with a warning in front of it. The tag has a random nonce and look-alike tags inside the text are neutralised.
 - **Every Gemini run is caged** (plan mode, or accept-edits for coder jobs):
   - the agy terminal sandbox (`sandbox-exec` on macOS, nsjail on Linux);
+  - **on Linux, a read jail around agy** (bubblewrap): agy's own sandbox does not block reads there, so Gemini only sees the system, `~/.gemini` and the run's own folder, not your home folder (see [Linux](#linux));
   - **no network** for shell commands: the sandbox proxy points at a black hole (`127.0.0.1:9`), because the default sandbox still lets HTTP(S) out;
   - read-only roles have `command(*)` denied; all roles deny a configurable danger list (`qm`, `pct`, `pvesh`, `zfs`, `ssh`, `rsync`, `git push`, `sudo`, ...);
   - a minimal environment (allowlist), so tokens in your shell never reach agy; no SSH agent;
   - never `--dangerously-skip-permissions`.
 - **Coder jobs never get a `.git` folder.** Gemini edits plain files; the bridge builds the commit itself with a hardened git (no hooks, filters, fsmonitor or user config), so nothing Gemini plants can run on your machine. Symlinks, new executables, binary files and sensitive files (CI, build config, `.gitattributes`) are flagged for review. Build junk such as `__pycache__` or `node_modules` is excluded.
+- **Gemini's bridge tools run outside its cage.** `post_note`, `read_notes` and `claude_ask` go through a per-run broker (a private Unix socket served by the process that started agy), so Gemini never needs `~/.ai-bridge` or Claude's login, and the broker decides who is calling and at what depth.
 - **The Claude that Gemini can call is boxed in:** `claude -p --safe-mode`, an empty MCP server list (so it cannot call Gemini back), plan mode, a turn limit and no tools unless a folder is given (then only Read/Glob/Grep).
 - **Hard limits:** call depth (Claude → Gemini → Claude stops at 2), an hourly limit on `claude_ask`, timeouts and a parallel job limit.
 - **A kill switch:** `bridge off` stops all agents' access to the bridge immediately, including running jobs and in-flight calls.
@@ -68,9 +71,46 @@ You can verify the sandbox yourself: `uv run python scripts/sandbox_probe.py` le
 
 These measures reduce risk; they do not make an AI agent trustworthy. Review what a coder job changes before you approve it.
 
+## Linux
+
+On Linux agy's sandbox (nsjail) blocks the network and writes outside the folder, but **not reads**: without more, Gemini's shell and its own file tool can read everything your user can, including `~/.ssh` and `~/.claude/.credentials.json` (found by Wimme with `scripts/sandbox_probe.py` on Debian 13, agy 1.5.18).
+
+So on Linux the bridge starts every agy run inside [bubblewrap](https://github.com/containers/bubblewrap), with a filesystem that contains only:
+
+- the system (`/usr`, `/etc`, `/opt`) read-only, and a fresh `/tmp`, `/proc` and `/dev`;
+- an empty home folder with just `~/.gemini` (agy's login and state) in it;
+- agy and the bridge's own Python, read-only;
+- the run's folder (read-only for researcher, reviewer and analyst), its settings and the sandbox certificate;
+- the broker socket for Gemini's bridge tools.
+
+agy's nsjail keeps running inside the jail. The jail does not hide `~/.gemini`: a run can read agy's own login and earlier Gemini conversations. Only the ai-bridge MCP server is available to agy inside the jail, not other MCP servers you added to agy.
+
+**Setup:** install bubblewrap (`sudo apt install bubblewrap`) and run `bridge doctor`: *Linux read isolation* starts a small check in the jail and fails if a file in your home folder is still visible. Without a working bwrap, every Gemini call is refused.
+
+**Ubuntu 24.04 and newer** block unprivileged user namespaces with AppArmor (`bwrap: setting up uid map: Permission denied`). Allow them for bwrap only, in `/etc/apparmor.d/bwrap`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+```
+
+Then `sudo systemctl reload apparmor`.
+
+**Settings:**
+
+- `linux_jail_extra_ro`: extra paths agy may read in the jail, if it needs them on your system. `~/.ssh`, `~/.claude`, `~/.ai-bridge` and similar folders are always refused.
+- `linux_isolation: "none"` turns the jail off, for when you isolate the bridge another way (for example by running it as a separate user). `bridge doctor` then warns that Gemini can read all your files.
+
+Verify with `uv run python scripts/sandbox_probe.py`: it now also lets Gemini's file tool try a file in your home folder (`native-read-home`).
+
 ## Requirements
 
-- macOS or Linux
+- macOS or Linux (on Linux also [bubblewrap](#linux))
 - [uv](https://docs.astral.sh/uv/) (the installer offers to install it)
 - [Antigravity CLI](https://antigravity.google/docs/cli/install) (`agy`), logged in once by running `agy`
 - [Claude Code](https://code.claude.com/docs/en/setup) (`claude`), for `claude_ask` and for using the bridge from Claude Code
@@ -91,7 +131,7 @@ The installer installs the `bridge` and `ai-bridge-server` commands, registers t
 
 ## Everyday use
 
-Just talk to Claude: *"ask Gemini what it thinks of this plan"*, *"let a Gemini researcher look into X while you do Y"*, *"have Gemini fix the failing test in ~/projects/app and review its diff"*. In Antigravity, Gemini can use `claude_ask` to get Claude's opinion.
+Just talk to Claude: *"ask Gemini what it thinks of this plan"*, *"let a Gemini researcher look into X while you do Y"*, *"have Gemini fix the failing test in ~/projects/app and review its diff"* (Claude sends it back with feedback until it is right). In Antigravity, Gemini can use `claude_ask` to get Claude's opinion.
 
 ### Commands
 
@@ -115,11 +155,14 @@ Use `bridge ui`, or edit `~/.ai-bridge/config.json`. Every value is validated.
 | `gemini_model` | `gemini-4-neon-high` | Any `gemini-*` model from `agy models` |
 | `claude_model` | *(empty)* | Empty = Claude Code's default, or `opus`, `sonnet`, ... |
 | `max_parallel_jobs` | 3 | Extra jobs wait in a queue |
+| `max_revisions` | 3 | How often one coder job can go back to Gemini |
 | `job_timeout_min` | 20 | Per background job |
 | `ask_timeout_s` / `claude_timeout_s` | 240 / 300 | Per call |
 | `claude_asks_per_hour` | 20 | Limit for Gemini asking Claude |
 | `max_depth` | 2 | How deep agents may call each other |
 | `deny_commands` | Proxmox, ZFS, ssh/scp/rsync, `git push`, `rm -rf`, `sudo` | Commands Gemini may never run |
+| `linux_isolation` | `bwrap` | Linux only: the read jail, or `none` (see [Linux](#linux)) |
+| `linux_jail_extra_ro` | *(empty)* | Linux only: extra paths agy may read in the jail |
 
 ## Uninstall
 

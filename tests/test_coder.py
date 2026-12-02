@@ -120,3 +120,140 @@ def test_dirty_repo_is_reported(fake_agy, repo):
     job = start(repo, "EDIT")
     assert job["repo"]["dirty"] is True
     wait(job["id"])
+
+
+# --- Revision rounds (gemini_revise) ------------------------------------------
+
+def agy_calls():
+    return [json.loads(line) for line in (store.HOME / "fake_agy.log").read_text().splitlines()]
+
+
+def prompt_of(call):
+    return call["args"][call["args"].index("-p") + 1]
+
+
+def test_revise_continues_in_the_same_workspace_and_conversation(fake_agy, repo):
+    first = wait(start(repo, "EDIT add a greeting")["id"])
+    assert first["status"] == "done" and first["round"] == 1
+    conv = first["conversation_id"]
+    job = jobs.revise(first["id"], "ROUNDEDIT also print 'revised'", max_revisions=3)
+    assert job["status"] == "queued" and job["round"] == 2
+    done = wait(job["id"])
+    assert done["status"] == "done", done.get("error")
+    call = agy_calls()[-1]
+    assert call["args"][call["args"].index("--conversation") + 1] == conv
+    prompt = prompt_of(call)
+    assert "revision round 2" in prompt and "ROUNDEDIT also print 'revised'" in prompt
+    assert "Change request:" not in prompt  # the conversation already has the task
+    info = done["coder"]
+    assert info["round"] == 2 and "main.py" in info["since_previous"]
+    assert "new_file.txt" not in info["since_previous"]  # round 1's work, unchanged
+    assert info["commit"] != first["coder"]["commit"]
+    # One commit with every round, on top of the original base
+    jobs.approve(done["id"])
+    branch = f"gemini/{done['id']}"
+    main_py = sh("show", f"{branch}:main.py", cwd=repo)
+    assert "edited by gemini" in main_py and "revised" in main_py
+    assert sh("rev-parse", f"{branch}^", cwd=repo).strip() == first["repo"]["base"]
+    assert not (Path(store.HOME) / "PWNED").exists()
+
+
+def test_revise_without_a_saved_conversation_retells_the_task(fake_agy, repo):
+    first = wait(start(repo, "EDIT add a greeting")["id"])
+    jobs.update(first["id"], conversation_id=None)
+    wait(jobs.revise(first["id"], "ROUNDEDIT more", max_revisions=3)["id"])
+    prompt = prompt_of(agy_calls()[-1])
+    assert "--conversation" not in agy_calls()[-1]["args"]
+    assert "Original change request:\nEDIT add a greeting" in prompt and "ROUNDEDIT more" in prompt
+
+
+def test_revise_limits(fake_agy, repo):
+    job = wait(start(repo, "EDIT x")["id"])
+    with pytest.raises(ValueError, match="max_revisions"):
+        jobs.revise(job["id"], "ROUNDEDIT", max_revisions=0)
+    wait(jobs.revise(job["id"], "ROUNDEDIT", max_revisions=1)["id"])
+    with pytest.raises(ValueError, match="already revised 1"):
+        jobs.revise(job["id"], "ROUNDEDIT", max_revisions=1)
+    jobs.approve(job["id"])
+    with pytest.raises(ValueError, match="status: approved"):
+        jobs.revise(job["id"], "ROUNDEDIT", max_revisions=5)
+
+
+def test_revise_refuses_running_rejected_and_other_roles(fake_agy, repo, home_dir):
+    slow = start(repo, "SLEEP3 EDIT x")
+    with pytest.raises(ValueError, match="status: (queued|running)"):
+        jobs.revise(slow["id"], "ROUNDEDIT", max_revisions=3)
+    wait(slow["id"])
+    jobs.reject(slow["id"])
+    with pytest.raises(ValueError):
+        jobs.revise(slow["id"], "ROUNDEDIT", max_revisions=3)
+    other = wait(jobs.create("reviewer", "check", str(repo), "gemini-4-neon-high", None, "claude", 0, 1)["id"])
+    with pytest.raises(ValueError, match="not a coder job"):
+        jobs.revise(other["id"], "x", max_revisions=3)
+
+
+def test_a_cancelled_round_can_be_revised_again(fake_agy, repo):
+    job = wait(start(repo, "EDIT x")["id"])
+    slow = jobs.revise(job["id"], "SLEEP30 ROUNDEDIT", max_revisions=3)
+    time.sleep(1)
+    jobs.cancel(slow["id"])
+    again = wait(jobs.revise(job["id"], "ROUNDEDIT for real", max_revisions=3)["id"])
+    assert again["status"] == "done" and again["round"] == 3
+
+
+def test_a_requeued_job_gets_a_fresh_start_grace(fake_agy, repo):
+    job = wait(start(repo, "EDIT x")["id"])
+    jobs.update(job["id"], created="2020-01-01T00:00:00+00:00")
+    with jobs._lock(job["id"]):  # hold the lock: the new worker cannot start yet
+        j = jobs._read(job["id"])
+        j.update(status="queued", queued=jobs.now(), worker_started=False)
+        jobs._write(j)
+        assert jobs.refresh(dict(j))["status"] == "queued"  # not declared dead
+
+
+def test_test_command_is_passed_on_and_reported(fake_agy, repo):
+    job = jobs.create("coder", "EDIT x", str(repo), "gemini-4-neon-high", None, "claude", 0, 1,
+                      test_command="uv run pytest -q")
+    done = wait(job["id"])
+    assert "run this test command once in the terminal: uv run pytest -q" in prompt_of(agy_calls()[-1])
+    _, text = jobs.result(done["id"])
+    assert jobs.test_report(text).startswith("## Test result")
+    # Kept for revision rounds
+    wait(jobs.revise(done["id"], "ROUNDEDIT", max_revisions=3)["id"])
+    assert "uv run pytest -q" in prompt_of(agy_calls()[-1])
+
+
+@pytest.mark.parametrize("bad", ["a\nb", "x" * 301])
+def test_test_command_is_checked(fake_agy, repo, bad):
+    with pytest.raises(ValueError, match="test_command"):
+        jobs.create("coder", "EDIT x", str(repo), "gemini-4-neon-high", None, "claude", 0, 1, test_command=bad)
+
+
+def test_test_command_is_only_for_coders(fake_agy, home_dir):
+    with pytest.raises(ValueError, match="only for coder"):
+        jobs.create("reviewer", "x", str(home_dir), "gemini-4-neon-high", None, "claude", 0, 1,
+                    test_command="pytest")
+
+
+def test_review_tools_show_rounds_and_the_reported_test_result(fake_agy, repo, monkeypatch):
+    """The tools Claude uses, called in-process (the repo lives in a fake home)."""
+    from ai_bridge import server
+    monkeypatch.setattr(server, "AGENT", "claude")
+    out = server.gemini_task("EDIT add a greeting", "user asked for it", role="coder", path=str(repo),
+                             test_command="uv run pytest -q")
+    job_id = out.split()[2]
+    wait(job_id)
+    diff = server.gemini_diff(job_id)
+    assert "REPORTED BY GEMINI" in diff and "3 passed" in diff
+    assert "Changed in this round" not in diff
+    assert "gemini_revise" in diff
+    assert "round 2" in server.gemini_revise(job_id, "ROUNDEDIT please also print 'revised'")
+    wait(job_id)
+    diff = server.gemini_diff(job_id)
+    assert "Round 2: the diff below holds all rounds together" in diff
+    assert "Changed in this round:\n main.py" in diff
+    log = [e["text"] for e in store.read_all()]
+    assert any("revision round 2: ROUNDEDIT" in t for t in log)
+    assert any(t.startswith(f"[job {job_id} coder] round 2 done") for t in log)
+    with pytest.raises(Exception, match="Feedback is empty"):
+        server.gemini_revise(job_id, "  ")

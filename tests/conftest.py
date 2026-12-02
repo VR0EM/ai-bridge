@@ -26,6 +26,9 @@ def clean_home():
             shutil.rmtree(child, ignore_errors=True)
         else:
             child.unlink()
+    if sys.platform.startswith("linux"):
+        # The fakes log into AI_BRIDGE_HOME, which the jail hides; tests/test_jail.py turns it on
+        (_HOME / "config.json").write_text('{"linux_isolation": "none"}')
     yield _HOME
 
 
@@ -60,3 +63,27 @@ def fake_claude(tmp_path, monkeypatch):
     target.chmod(target.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     return target
+
+
+# The user's own agy and Claude desktop settings: no test may ever change them
+_REAL_CONFIGS = [Path.home() / ".gemini" / "config" / "mcp_config.json",
+                 Path.home() / ".gemini" / "antigravity-cli" / "settings.json",
+                 Path.home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json",
+                 Path.home() / ".config" / "Claude" / "claude_desktop_config.json"]
+
+
+def _snapshot():
+    return {p: (p.read_bytes() if p.exists() else None) for p in _REAL_CONFIGS}
+
+
+@pytest.fixture(autouse=True, scope="session")
+def real_configs_untouched():
+    before = _snapshot()
+    yield
+    changed = [p for p, data in _snapshot().items() if data != before[p]]
+    for p in changed:  # put them back, then fail loudly
+        if before[p] is None:
+            p.unlink(missing_ok=True)
+        else:
+            p.write_bytes(before[p])
+    assert not changed, f"Tests changed real config files (restored): {[str(p) for p in changed]}"

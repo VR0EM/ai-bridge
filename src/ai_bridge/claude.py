@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import os
 import re
 import shutil
 from datetime import datetime, timedelta, timezone
@@ -137,13 +136,15 @@ def parse(stdout: str) -> dict:
     }
 
 
-def _env() -> dict:
-    env = gemini.child_env()
+def _env(depth: int | None = None) -> dict:
+    env = gemini.child_env(depth)
     env["AI_BRIDGE_AGENT"] = "claude"
     return env
 
 
-async def ask(question: str, thread: str, path: str | None, model: str, timeout_s: int) -> dict:
+async def ask(question: str, thread: str, path: str | None, model: str, timeout_s: int,
+              depth: int | None = None) -> dict:
+    """`depth` is the caller's call depth (default: from the environment)."""
     folder = jobs.check_review_path(path) if path else None
 
     def prepare():
@@ -154,7 +155,7 @@ async def ask(question: str, thread: str, path: str | None, model: str, timeout_
     args = build_args(question, model=model, max_turns=8 if folder else 2,
                       read_only_folder=bool(folder), session_id=session_id)
     proc = await asyncio.create_subprocess_exec(
-        *args, cwd=folder or workdir, env=_env(),
+        *args, cwd=folder or workdir, env=_env(depth),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         start_new_session=True,

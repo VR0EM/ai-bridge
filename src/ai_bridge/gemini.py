@@ -218,10 +218,11 @@ async def _stop(proc) -> None:
         await asyncio.wait_for(asyncio.shield(proc.wait()), 5)  # reap: no zombies
 
 
-async def _run(args: list[str], workdir: Path, timeout_s: int, doing: str) -> dict:
-    """Run agy, stop it on the kill switch, a timeout or cancellation, and parse its stream."""
+async def _run(argv: list[str], workdir: Path, env: dict, timeout_s: int,
+               doing: str = "answering") -> tuple[bytes, bytes, int]:
+    """Run agy; stop it on the kill switch, a timeout or cancellation."""
     proc = await asyncio.create_subprocess_exec(
-        *args, cwd=workdir, env=child_env(),
+        *argv, cwd=workdir, env=env,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
@@ -234,7 +235,7 @@ async def _run(args: list[str], workdir: Path, timeout_s: int, doing: str) -> di
             done, _ = await asyncio.wait({task}, timeout=2)
             if done:
                 out, err = task.result()
-                break
+                return out, err, proc.returncode
             if not store.is_enabled():  # the kill switch also stops a running call
                 await _stop(proc)
                 raise store.BridgeOff(f"The bridge was switched off while Gemini was {doing}.")
@@ -247,19 +248,25 @@ async def _run(args: list[str], workdir: Path, timeout_s: int, doing: str) -> di
         await _stop(proc)
         raise
 
+
+async def _run_parsed(args: list[str], workdir: Path, timeout_s: int, doing: str) -> dict:
+    """Start agy the bridge's way (broker, and on Linux the jail), run it and parse its stream."""
+    from . import launch  # launch imports this module
+    with launch.agy(args, cwd=workdir) as (argv, env):
+        out, err, returncode = await _run(argv, workdir, env, timeout_s, doing)
     stdout = out.decode("utf-8", errors="replace")
     stderr = err.decode("utf-8", errors="replace")
     try:
         return parse_stream(stdout)
     except GeminiError:
         tail = (stderr or stdout).strip()[-800:]
-        raise GeminiError(f"agy returned no usable answer (exit {proc.returncode}). {tail}") from None
+        raise GeminiError(f"agy returned no usable answer (exit {returncode}). {tail}") from None
 
 
 async def ask(question: str, thread: str, model: str, timeout_s: int, deny_commands: list[str]) -> dict:
     # File and lock work runs off the event loop
     args, workdir = await asyncio.to_thread(_prepare, question, thread, model, timeout_s, deny_commands)
-    parsed = await _run(args, workdir, timeout_s, "answering")
+    parsed = await _run_parsed(args, workdir, timeout_s, "answering")
     _, warning = outcome(parsed)
     await asyncio.to_thread(save_conversation, thread, parsed["conversation_id"])
     parsed["warning"] = warning
@@ -339,7 +346,7 @@ def _save_image(data: bytes, kind: str, conversation_id: str) -> Path:
 async def image(request: str, model: str, timeout_s: int, deny_commands: list[str]) -> dict:
     """Let Gemini make one image; return it with its saved path and Gemini's description."""
     args, workdir = await asyncio.to_thread(_prepare_image, request, model, timeout_s, deny_commands)
-    parsed = await _run(args, workdir, timeout_s, "making an image")
+    parsed = await _run_parsed(args, workdir, timeout_s, "making an image")
     if parsed["status"] != "SUCCESS" and not parsed["response"]:
         raise GeminiError(f"agy status {parsed['status']}: {parsed.get('error') or 'no image'}")
     try:

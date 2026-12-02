@@ -89,8 +89,9 @@ def test_image_runs_in_default_mode_without_shell_or_web(fake_agy, home):
     settings = json.loads(Path(args[args.index("--settings") + 1]).read_text())
     assert "command(*)" in settings["permissions"]["deny"]
     assert "read_url(*)" in settings["permissions"]["deny"]
-    assert settings["permissions"]["allow"] == []
-    assert Path(call["cwd"]).is_relative_to(gemini.IMAGE_WORK_DIR)
+    assert settings["permissions"]["allow"] == ["mcp(ai-bridge/*)"]  # only the bridge's own tools
+    # resolve both: on macOS the temp folder is /var/..., seen by agy as /private/var/...
+    assert Path(call["cwd"]).resolve().is_relative_to(gemini.IMAGE_WORK_DIR.resolve())
     prompt = args[args.index("-p") + 1]
     assert prompt.endswith("IMAGE a red fox") and "Do not copy" in prompt
 

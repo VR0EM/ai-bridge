@@ -111,23 +111,33 @@ def prepare(job_dir: Path, repo: str, base: str) -> Path:
     return workspace
 
 
-def finalize(job_dir: Path, base: str, job_id: str) -> dict:
-    """Turn the workspace into one commit on top of base and describe it."""
+def finalize(job_dir: Path, base: str, job_id: str, previous: str | None = None, round_: int = 1) -> dict:
+    """Turn the workspace into one commit on top of base and describe it.
+
+    After a revision round, `previous` is the commit of the round before: the
+    result also says what changed since then (the commit itself always holds
+    all changes against base, so approving it brings in every round).
+    """
     trusted, workspace, index = paths(job_dir)
     # Respects the repo's .gitignore. Attributes in the work tree cannot run
     # filters or diff drivers: those need config, and only our config is used.
     git("add", "--all", "--", ".", git_dir=trusted, work_tree=workspace, index=index)
     tree = git("write-tree", git_dir=trusted, index=index).strip()
     base_tree = git("rev-parse", f"{base}^{{tree}}", git_dir=trusted).strip()
+    since = None
+    if previous:
+        since = git("diff", "--stat", previous, tree, git_dir=trusted, check=False) or "(no changes in this round)\n"
     if tree == base_tree:
-        return {"changed": False, "commit": None, "stat": "", "risks": []}
-    commit = git("commit-tree", tree, "-p", base, "-m", f"ai-bridge: changes from Gemini job {job_id}",
-                 git_dir=trusted, extra_env=AUTHOR).strip()
+        return {"changed": False, "commit": None, "stat": "", "risks": [], "since_previous": since,
+                "round": round_}
+    message = f"ai-bridge: changes from Gemini job {job_id}" + (f" (round {round_})" if round_ > 1 else "")
+    commit = git("commit-tree", tree, "-p", base, "-m", message, git_dir=trusted, extra_env=AUTHOR).strip()
     git("update-ref", "refs/heads/result", commit, git_dir=trusted)
     stat = git("diff", "--stat", base, commit, git_dir=trusted)
     patch = git("diff", "--binary", base, commit, git_dir=trusted)
     store.atomic_write(job_dir / "changes.patch", patch)
-    return {"changed": True, "commit": commit, "stat": stat, "risks": risks(trusted, base, commit)}
+    return {"changed": True, "commit": commit, "stat": stat, "risks": risks(trusted, base, commit),
+            "since_previous": since, "round": round_}
 
 
 def risks(trusted: Path, base: str, commit: str) -> list[str]:

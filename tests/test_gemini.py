@@ -77,13 +77,14 @@ def test_read_only_settings_deny_all_commands():
     s = sandbox.agy_settings(["ssh"], read_only=True, web=False)
     assert "command(*)" in s["permissions"]["deny"]
     assert "command(ssh)" in s["permissions"]["deny"]
-    assert s["permissions"]["allow"] == []
+    assert s["permissions"]["allow"] == ["mcp(ai-bridge/*)"]  # only the bridge tools
     assert "read_url(*)" in s["permissions"]["deny"]
     assert s["sandboxProxy"]["http"]["address"] == sandbox.BLACKHOLE_ADDRESS
 
 
 def test_ask_end_to_end_with_fake_agy(fake_agy, monkeypatch):
     import asyncio
+
     from ai_bridge import store
     log = store.HOME / "fake_agy.log"
     monkeypatch.setenv("GITHUB_TOKEN", "secret")

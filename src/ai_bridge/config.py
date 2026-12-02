@@ -24,6 +24,8 @@ DEFAULTS = {
     # Background jobs (gemini_task)
     "max_parallel_jobs": 3,
     "job_timeout_min": 20,
+    # How often Claude may send one coder job back to Gemini (gemini_revise)
+    "max_revisions": 3,
     # claude_ask (Gemini asking Claude). Empty model = Claude Code's default.
     "claude_model": "",
     "claude_timeout_s": 300,
@@ -34,6 +36,11 @@ DEFAULTS = {
         "zfs", "zpool", "ssh", "scp", "sftp", "rsync",
         "git push", "rm -rf", "sudo",
     ],
+    # Linux only: keep Gemini away from your files with bubblewrap ("bwrap"), or
+    # "none" if you isolate the bridge another way (e.g. a separate user)
+    "linux_isolation": "bwrap",
+    # Linux only: extra paths agy may read inside the jail (if it needs them)
+    "linux_jail_extra_ro": [],
 }
 
 RANGES = {
@@ -41,6 +48,7 @@ RANGES = {
     "max_depth": (1, 5),
     "max_parallel_jobs": (1, 10),
     "job_timeout_min": (1, 240),
+    "max_revisions": (0, 10),
     "claude_timeout_s": (10, 3600),
     "claude_asks_per_hour": (0, 200),
 }
@@ -61,11 +69,20 @@ def validate(cfg: dict) -> dict:
     deny = cfg.get("deny_commands")
     if not isinstance(deny, list) or not all(isinstance(c, str) and c.strip() and ")" not in c for c in deny):
         raise ValueError("config: deny_commands must be a list of command strings.")
+    if cfg.get("linux_isolation") not in {"bwrap", "none"}:
+        raise ValueError("config: linux_isolation must be 'bwrap' or 'none'.")
+    extra = cfg.get("linux_jail_extra_ro")
+    if not isinstance(extra, list):
+        raise ValueError("config: linux_jail_extra_ro must be a list of paths.")
+    from .jail import check_extra
+    for path in extra:
+        check_extra(path)
     return cfg
 
 
 def _defaults() -> dict:
-    return {**DEFAULTS, "deny_commands": list(DEFAULTS["deny_commands"])}
+    return {**DEFAULTS, "deny_commands": list(DEFAULTS["deny_commands"]),
+            "linux_jail_extra_ro": list(DEFAULTS["linux_jail_extra_ro"])}
 
 
 def load() -> dict:

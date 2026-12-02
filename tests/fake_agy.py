@@ -3,6 +3,8 @@ SLEEP<n>  wait n seconds first      FAIL     exit 1 without a result
 PARTIAL   answer, then status ERROR  EMPTYERR status ERROR without an answer
 IMAGE     write a PNG into ~/.gemini/antigravity-cli/brain/<conversation>/
           (IMAGEFAKE: a .png that is no image, IMAGENONE: only .system_generated)
+ROUNDEDIT append a line to main.py (a coder's revision round)
+A prompt asking for a test command gets a '## Test result' section in the answer.
 It records its arguments, environment and cwd in $AI_BRIDGE_HOME/fake_agy.log.
 """
 import json
@@ -87,7 +89,12 @@ if "IMAGE" in prompt:
     if "IMAGENONE" not in prompt:
         with open(os.path.join(brain, "fox_123.png"), "wb") as f:
             f.write(b"not really an image" if "IMAGEFAKE" in prompt else png)
+if "ROUNDEDIT" in prompt:
+    with open("main.py", "a") as f:
+        f.write("print('revised')\n")
 status, response, error = "SUCCESS", "Fake answer\nVERDICT: APPROVE", None
+if "run this test command once" in prompt:
+    response += "\n\n## Test result\nuv run pytest -q: exit 0\n3 passed"
 if "Reply with exactly: OK" in prompt:
     response = "OK"
 if "PARTIAL" in prompt:
