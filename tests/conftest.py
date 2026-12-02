@@ -80,10 +80,10 @@ def _snapshot():
 def real_configs_untouched():
     before = _snapshot()
     yield
-    changed = [str(p) for p, data in _snapshot().items() if data != before[p]]
+    changed = [p for p, data in _snapshot().items() if data != before[p]]
     for p in changed:  # put them back, then fail loudly
         if before[p] is None:
             p.unlink(missing_ok=True)
         else:
             p.write_bytes(before[p])
-    assert not changed, f"Tests changed real config files (restored): {changed}"
+    assert not changed, f"Tests changed real config files (restored): {[str(p) for p in changed]}"

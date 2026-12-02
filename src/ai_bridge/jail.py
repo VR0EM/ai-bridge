@@ -141,15 +141,16 @@ def build(argv: list[str], *, cwd: Path, cwd_writable: bool, ro_files: list[Path
     gemini_home = home / ".gemini"
     (gemini_home / "config").mkdir(mode=0o700, parents=True, exist_ok=True)
     real_mcp = gemini_home / "config" / "mcp_config.json"
-    if not real_mcp.exists():  # bwrap needs a file to mount over
-        real_mcp.write_text('{"mcpServers": {}}')
     out += ["--bind", str(gemini_home), str(gemini_home)]
     # agy's own permissions stay as they are: a run may not loosen them for later runs
     out += ["--ro-bind", str(gemini_home / "config"), str(gemini_home / "config")]
     for f in AGY_SETTINGS:
         out += ["--ro-bind-try", str(gemini_home / f), str(gemini_home / f)]
-    # Only the ai-bridge MCP server, pointed at the broker: agy's other MCP servers stay out
-    out += ["--ro-bind", str(mcp_config), str(real_mcp)]
+    # Only the ai-bridge MCP server, pointed at the broker: agy's other MCP servers stay out.
+    # Without an MCP config agy has no servers at all (and config/ is read-only), so
+    # there is nothing to replace: never create the user's file just to mount over it.
+    if real_mcp.is_file():
+        out += ["--ro-bind", str(mcp_config), str(real_mcp)]
     system = [Path(d) for d in ["/usr", "/etc", "/opt"]]
     code = [real.parent, *_python_paths()]
     for p in code:

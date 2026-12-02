@@ -75,18 +75,22 @@ def test_the_jail_shows_only_what_the_run_needs(fake_linux, fake_agy, tmp_path):
     assert ("--ro-bind", str(settings.resolve()), str(settings)) in m
     assert ("--ro-bind", str(sandbox.CA_FILE.resolve()), str(sandbox.CA_FILE)) in m
     assert ("--bind", str(Path(sock_dir).resolve()), sock_dir) in m
-    assert ("--ro-bind", str(Path(sock_dir, "mcp_config.json")),
-            str(home / ".gemini" / "config" / "mcp_config.json")) in m
+    # agy has no MCP config here: nothing to mount over, and none is created
+    assert not any(dest.endswith("mcp_config.json") for _, _, dest in m)
+    assert not (home / ".gemini" / "config" / "mcp_config.json").exists()
     # the jail starts agy by the same path, with the same arguments
     assert argv[argv.index("--") + 1:] == args
-    assert overlay == {"mcpServers": {}}  # the bridge is not registered in agy here
+    assert overlay == {"mcpServers": {}}  # the bridge is not registered in agy here (and not mounted)
 
 
 def test_mcp_overlay_starts_our_server_through_the_broker(fake_linux, fake_agy, tmp_path):
     installer.run([str(fake_agy), "mcp", "add", "--env", "AI_BRIDGE_AGENT=gemini", "ai-bridge", "/x/srv"])
     installer.run([str(fake_agy), "mcp", "add", "other", "/x/other"])
     with launch.agy(["agy", "-p", "x"], cwd=store.ensure_dir(tmp_path / "w"), depth=0) as (argv, env):
-        overlay = json.loads((Path(env[broker.ENV]).parent / "mcp_config.json").read_text())
+        overlay_file = Path(env[broker.ENV]).parent / "mcp_config.json"
+        overlay = json.loads(overlay_file.read_text())
+        real = Path.home() / ".gemini" / "config" / "mcp_config.json"
+        assert ("--ro-bind", str(overlay_file), str(real)) in mounts(argv)
     assert list(overlay["mcpServers"]) == ["ai-bridge"]  # agy's other MCP servers stay out
     srv = overlay["mcpServers"]["ai-bridge"]
     assert srv["command"] == sys.executable and srv["args"][-2:] == ["-m", "ai_bridge.server"]
@@ -186,9 +190,10 @@ def test_selftest_hides_the_home_folder():
 
 
 @linux_only
-def test_a_jailed_run_reaches_the_bridge_only_through_the_broker(tmp_path):
+def test_a_jailed_run_reaches_the_bridge_only_through_the_broker(tmp_path, monkeypatch):
     """A stand-in for agy: tries to read a secret in the home folder and the bridge log,
     then posts a note through the broker."""
+    monkeypatch.setenv("HOME", str(store.ensure_dir(tmp_path / "home")))  # not the real ~/.gemini
     use_config(linux_isolation="bwrap")
     store.set_enabled(True)
     secret = Path.home() / ".ai-bridge-test-secret"
