@@ -56,6 +56,7 @@ The bridge assumes that any message from the other agent can be wrong or manipul
   - **on Linux, a read jail around agy** (bubblewrap): agy's own sandbox does not block reads there, so Gemini only sees the system, `~/.gemini` and the run's own folder, not your home folder (see [Linux](#linux));
   - **no network** for shell commands: the sandbox proxy points at a black hole (`127.0.0.1:9`), because the default sandbox still lets HTTP(S) out;
   - **no web search or browser** for roles without web (coder, reviewer, analyst): agy has no permission rule for `search_web`, so these roles run as a bridge-made agy agent whose tool list leaves it out (coder: read, edit, write, terminal; reviewer and analyst: read only). Only `researcher` and `gemini_ask` keep agy's full tool set. `bridge doctor --deep` checks that agy still accepts the list;
+  - shell writes only where allowed: agy's terminal sandbox does not let commands write in the run's folder by itself, so coder jobs get one `write_file(...)` rule for their own copy of the repo (builds, installs and test caches need it). Read-only roles get none. Note: if your whole home folder is in agy's `trustedWorkspaces`, the sandbox also lets commands write in your home folder; `bridge doctor` warns about this;
   - read-only roles have `command(*)` denied; all roles deny a configurable danger list (`qm`, `pct`, `pvesh`, `zfs`, `ssh`, `rsync`, `git push`, `sudo`, ...);
   - a minimal environment (allowlist), so tokens in your shell never reach agy; no SSH agent;
   - never `--dangerously-skip-permissions`.
