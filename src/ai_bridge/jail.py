@@ -30,7 +30,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 SYSTEM_RO = ["/usr", "/etc", "/opt", "/sys", "/run/systemd/resolve"]
 MERGED_USR = ["/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"]
 MODES = {"bwrap", "none"}
