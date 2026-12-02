@@ -34,6 +34,11 @@ DEFAULTS = {
         "zfs", "zpool", "ssh", "scp", "sftp", "rsync",
         "git push", "rm -rf", "sudo",
     ],
+    # Linux only: keep Gemini away from your files with bubblewrap ("bwrap"), or
+    # "none" if you isolate the bridge another way (e.g. a separate user)
+    "linux_isolation": "bwrap",
+    # Linux only: extra paths agy may read inside the jail (if it needs them)
+    "linux_jail_extra_ro": [],
 }
 
 RANGES = {
@@ -61,11 +66,20 @@ def validate(cfg: dict) -> dict:
     deny = cfg.get("deny_commands")
     if not isinstance(deny, list) or not all(isinstance(c, str) and c.strip() and ")" not in c for c in deny):
         raise ValueError("config: deny_commands must be a list of command strings.")
+    if cfg.get("linux_isolation") not in {"bwrap", "none"}:
+        raise ValueError("config: linux_isolation must be 'bwrap' or 'none'.")
+    extra = cfg.get("linux_jail_extra_ro")
+    if not isinstance(extra, list):
+        raise ValueError("config: linux_jail_extra_ro must be a list of paths.")
+    from .jail import check_extra
+    for path in extra:
+        check_extra(path)
     return cfg
 
 
 def _defaults() -> dict:
-    return {**DEFAULTS, "deny_commands": list(DEFAULTS["deny_commands"])}
+    return {**DEFAULTS, "deny_commands": list(DEFAULTS["deny_commands"]),
+            "linux_jail_extra_ro": list(DEFAULTS["linux_jail_extra_ro"])}
 
 
 def load() -> dict:

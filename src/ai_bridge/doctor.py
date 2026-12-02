@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import config, gemini, installer, jobs, sandbox, store
+from . import config, gemini, installer, jail, jobs, launch, sandbox, store
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 BROAD_RULE = re.compile(r"\A(command|read_file|write_file|mcp|execute_url|unsandboxed)\(\*\)\Z")
@@ -131,9 +131,45 @@ def checks() -> list[tuple[str, str, str, str]]:
         "black-hole proxy certificate present" if sandbox.CA_FILE.exists() else "certificate missing",
         "bridge doctor --fix")
 
+    if jail.is_linux():
+        _jail_check(add)
+
     active = jobs.active_jobs() if jobs.JOBS_DIR.exists() else []
     add(OK, "Jobs", f"{len(active)} queued or running", "")
     return out
+
+
+def _jail_check(add) -> None:
+    """Linux: agy's sandbox does not block reads there, so the bwrap jail must work."""
+    title = "Linux read isolation"
+    try:
+        cfg = config.load()
+    except ValueError:
+        return  # already reported under Settings
+    if cfg["linux_isolation"] == "none":
+        add(WARN, title, "off (linux_isolation is 'none'): Gemini can read every file your user can, "
+            "unless you isolate the bridge yourself (e.g. a separate user)",
+            'set "linux_isolation": "bwrap" in ' + str(config.CONFIG_FILE))
+        return
+    try:
+        jail.bwrap_path()
+    except jail.JailError:
+        add(FAIL, title, "bubblewrap (bwrap) not found: every Gemini run will be refused",
+            "sudo apt install bubblewrap  (or dnf/pacman install bubblewrap)")
+        return
+    r = jail.selftest(cfg["linux_jail_extra_ro"])
+    if not r["ran"]:
+        add(FAIL, title, f"bwrap does not start: {r['error']}",
+            "allow user namespaces for bwrap (Ubuntu 24.04+: an AppArmor profile, "
+            "see the README section Linux)")
+    elif r["home_readable"] or r["ssh_visible"]:
+        add(FAIL, title, "the jail runs, but a file in your home folder is still visible inside it",
+            "check linux_jail_extra_ro in " + str(config.CONFIG_FILE))
+    elif r["nested_namespaces"] is False:
+        add(WARN, title, "the jail hides your home folder, but namespaces cannot be nested in it: "
+            "agy's terminal sandbox may not start (coder jobs)", "bridge doctor --deep")
+    else:
+        add(OK, title, "bwrap jail active: Gemini cannot see your home folder", "")
 
 
 def home_path(*parts: str) -> Path:
@@ -174,8 +210,9 @@ def deep_checks() -> list[tuple[str, str, str, str]]:
                 args = gemini.build_args("Reply with exactly: OK", model=cfg["gemini_model"],
                                          timeout_s=90, settings_file=sf)
                 try:
-                    r = subprocess.run(args, cwd=work, env=gemini.child_env(), capture_output=True,
-                                       text=True, timeout=150)
+                    with launch.agy(args, cwd=work, cfg=cfg) as (argv, env):
+                        r = subprocess.run(argv, cwd=work, env=env, capture_output=True,
+                                           text=True, timeout=150)
                     p = gemini.parse_stream(r.stdout)
                     good = "OK" in p["response"]
                     out.append((OK if good else FAIL, label,
