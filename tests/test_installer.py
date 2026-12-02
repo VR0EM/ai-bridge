@@ -81,3 +81,12 @@ def test_uninstall_removes_only_our_entries(env):
     assert "ai-bridge" not in desktop and "milo" in desktop
     assert "mcp(ai-bridge/*)" not in json.loads(env["settings"].read_text())["permissions"]["allow"]
     assert "kept your log" in r.stdout
+
+
+def test_per_run_settings_keep_the_bridge_tools_allowed():
+    """agy replaces the global allow list with the per-run one (seen with agy 1.5.22)."""
+    from ai_bridge import installer, sandbox
+    assert sandbox.BRIDGE_TOOLS_RULE == installer.ALLOW_RULE
+    for web in (True, False):
+        allow = sandbox.agy_settings([], read_only=True, web=web)["permissions"]["allow"]
+        assert installer.ALLOW_RULE in allow and "command(*)" not in allow

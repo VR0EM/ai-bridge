@@ -34,7 +34,7 @@ def test_job_runs_to_done_with_result(fake_agy):
     assert "VERDICT: APPROVE" in text
     settings = json.loads((jobs.job_dir(job["id"]) / "settings.json").read_text())
     assert "command(*)" in settings["permissions"]["deny"]
-    assert settings["permissions"]["allow"] == ["read_url(*)"]
+    assert settings["permissions"]["allow"] == ["mcp(ai-bridge/*)", "read_url(*)"]
 
 
 def test_answer_kept_when_agy_errors_after_answering(fake_agy):
@@ -231,7 +231,7 @@ def test_read_only_folder_roles_run_inside_the_folder_without_web_or_shell(fake_
     args = call["args"]
     assert args[args.index("--mode") + 1] == "plan"
     settings = json.loads(Path(args[args.index("--settings") + 1]).read_text())
-    assert settings["permissions"]["allow"] == []
+    assert settings["permissions"]["allow"] == ["mcp(ai-bridge/*)"]  # only the bridge tools
     assert "read_url(*)" in settings["permissions"]["deny"]
     assert "command(*)" in settings["permissions"]["deny"]
     assert settings["sandboxProxy"]["http"]["address"] == sandbox.BLACKHOLE_ADDRESS
