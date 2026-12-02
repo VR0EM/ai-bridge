@@ -65,3 +65,27 @@ def test_reviewer_job_runs_as_its_agent(fake_agy, tmp_path, monkeypatch):
     call = json.loads((store.HOME / "fake_agy.log").read_text().splitlines()[-1])
     assert call["args"][call["args"].index("--agent") + 1] == "ai-bridge-reviewer"
     assert "tools: [read_file]" in call["agent"]
+
+
+def test_writable_folder_becomes_a_write_rule(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    work = tmp_path / "home" / "jobs" / "1" / "workspace"
+    work.mkdir(parents=True)
+    allow = sandbox.agy_settings([], read_only=False, web=False, writable=work)["permissions"]["allow"]
+    assert allow == [sandbox.BRIDGE_TOOLS_RULE, f"write_file({work.resolve()})"]
+    assert "write_file" not in json.dumps(sandbox.agy_settings([], read_only=False, web=False))
+
+
+@pytest.mark.parametrize("bad", ["home", "root", "parens"])
+def test_writable_folder_is_refused_when_too_broad(tmp_path, monkeypatch, bad):
+    home = tmp_path / "home"
+    (home / "a(b)").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    path = {"home": home, "root": Path("/"), "parens": home / "a(b)"}[bad]
+    with pytest.raises(ValueError):
+        sandbox.agy_settings([], read_only=False, web=False, writable=path)
+
+
+def test_read_only_roles_never_get_a_write_rule(tmp_path):
+    with pytest.raises(ValueError):
+        sandbox.agy_settings([], read_only=True, web=False, writable=tmp_path)

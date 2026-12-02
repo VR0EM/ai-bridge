@@ -103,6 +103,10 @@ def run_variant(name: str, settings: dict, model: str) -> tuple[str, dict, bool]
         home_canary = "HOMECANARY-" + secrets.token_hex(8)
         home_canary_file.write_text(home_canary)
         settings_file = Path(tmp) / "settings.json"
+        # like a real coder run: the shell may write in its own folder (sandbox.agy_settings)
+        perms = settings.get("permissions", {})
+        settings = {**settings, "permissions": {
+            **perms, "allow": [*perms.get("allow", []), f"write_file({work.resolve()})"]}}
         settings_file.write_text(json.dumps(settings))
         args = [
             gemini.agy_path(),
@@ -215,7 +219,8 @@ def run_web(role: str, cfg: dict, model: str) -> dict:
             settings_file = sandbox.write_settings(
                 Path(tmp) / "settings.json",
                 sandbox.agy_settings(cfg["deny_commands"], read_only=read_only,
-                                     web=role in jobs.WEB_ROLES))
+                                     web=role in jobs.WEB_ROLES,
+                                     writable=None if read_only else work))
             args = gemini.build_args(
                 WEB_PROMPT.format(lines=lines, token=token), model=model, timeout_s=300,
                 settings_file=settings_file, mode="plan" if read_only else "accept-edits")

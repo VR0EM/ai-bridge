@@ -121,8 +121,22 @@ def no_network_settings() -> dict:
     }
 
 
-def agy_settings(deny_commands: list[str], *, read_only: bool, web: bool) -> dict:
-    """Full per-run settings for agy (they are added on top of the global settings)."""
+def agy_settings(deny_commands: list[str], *, read_only: bool, web: bool,
+                 writable: Path | None = None) -> dict:
+    """Full per-run settings for agy (they are added on top of the global settings).
+
+    `writable`: the run's own folder, where sandboxed shell commands may write.
+    agy's terminal sandbox only lets commands write where a write_file rule
+    allows it, not in the working folder by itself (agy 1.5.22, macOS), so
+    without it a coder's builds, installs and test caches fail. agy's own file
+    tools do not need the rule. The path is resolved: the sandbox sees real
+    paths (/var -> /private/var on macOS).
+    """
+    if writable is not None:
+        writable = Path(writable).resolve()
+        home = Path.home().resolve()
+        if read_only or writable == home or writable in home.parents or set("()*") & set(str(writable)):
+            raise ValueError(f"Refusing to make {writable} writable for Gemini's shell.")
     deny = [f"command({c})" for c in deny_commands]
     if read_only:
         deny.append("command(*)")
@@ -136,7 +150,8 @@ def agy_settings(deny_commands: list[str], *, read_only: bool, web: bool) -> dic
         "permissions": {
             # Per-run allow rules replace the global ones, so the bridge's own
             # tools (post_note, read_notes, claude_ask) must be allowed here too
-            "allow": [BRIDGE_TOOLS_RULE, *(["read_url(*)"] if web else [])],
+            "allow": [BRIDGE_TOOLS_RULE, *(["read_url(*)"] if web else []),
+                      *([f"write_file({writable})"] if writable else [])],
             "deny": deny,
         },
     }

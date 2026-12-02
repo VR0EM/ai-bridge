@@ -96,7 +96,8 @@ def run(job_id: str) -> int:
     settings_file = sandbox.write_settings(
         d / "settings.json",
         sandbox.agy_settings(cfg["deny_commands"], read_only=job["role"] in jobs.READ_ONLY_ROLES,
-                             web=job["role"] in jobs.WEB_ROLES),
+                             web=job["role"] in jobs.WEB_ROLES,
+                             writable=Path(job["cwd"]) if is_coder else None),
     )
     timeout_s = int(job["timeout_min"]) * 60
     listing = jobs.file_listing(job["path"]) if job["role"] in jobs.LISTING_ROLES else None
