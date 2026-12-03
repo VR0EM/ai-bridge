@@ -16,6 +16,7 @@ import re
 import secrets
 import subprocess
 import threading
+import time
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -61,8 +62,24 @@ def state() -> dict:
         "ranges": config.RANGES,
         "models": gemini_models(),
         "jobs": jobs.list_jobs(30) if jobs.JOBS_DIR.exists() else [],
-        "checks": [list(c) for c in doctor.checks()],
     }
+
+
+HEALTH_TTL_S = 60
+_health_cache: dict = {"at": 0.0, "checks": None}
+_health_lock = threading.Lock()
+
+
+def health(fresh: bool = False) -> dict:
+    """doctor.checks() starts processes (agy, claude, on Linux bwrap): run it at most
+    once a minute, not on every 5-second state poll."""
+    with _health_lock:
+        age = time.monotonic() - _health_cache["at"]
+        if fresh or _health_cache["checks"] is None or age > HEALTH_TTL_S:
+            _health_cache["checks"] = [list(c) for c in doctor.checks()]
+            _health_cache["at"] = time.monotonic()
+            age = 0.0
+        return {"checks": _health_cache["checks"], "age_s": int(age)}
 
 
 def make_handler(token: str, port_holder: dict):
@@ -117,6 +134,8 @@ def make_handler(token: str, port_holder: dict):
             try:
                 if path == "/api/state":
                     self._send(HTTPStatus.OK, state())
+                elif path == "/api/health":
+                    self._send(HTTPStatus.OK, health(fresh="fresh=1" in self.path))
                 elif path == "/api/log":
                     since = int((self.path.split("since=") + ["0"])[1].split("&")[0] or 0)
                     entries = [e for e in store.read_all() if e.get("id", 0) > since][-300:]
@@ -147,6 +166,10 @@ def make_handler(token: str, port_holder: dict):
                 elif path.startswith("/api/jobs/") and path.endswith("/cancel"):
                     job = jobs.cancel(path.split("/")[3])
                     self._send(HTTPStatus.OK, {"job": job})
+                elif path == "/api/clean":
+                    days = config.load()["retention_days"]
+                    r = jobs.clean(days, dry_run=bool(body.get("dry_run")))
+                    self._send(HTTPStatus.OK, {**r, "days": days})
                 elif path == "/api/doctor/deep":
                     self._send(HTTPStatus.OK, {"checks": [list(c) for c in doctor.deep_checks()]})
                 else:

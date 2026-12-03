@@ -136,6 +136,7 @@ Just talk to Claude: *"ask Gemini what it thinks of this plan"*, *"let a Gemini 
 | Command | |
 |---|---|
 | `bridge ui` | Local settings panel in your browser: on/off, models, limits, danger list, jobs, live log, health |
+| `bridge clean [--days N] [--dry-run]` | Remove finished Gemini jobs older than `retention_days` (coder changes that still wait for review are kept) |
 | `bridge on` / `bridge off` | Kill switch (off also stops running Gemini jobs) |
 | `bridge status` | Short status |
 | `bridge tail [-f] [-t thread]` | Read (or follow) the shared log |
@@ -154,6 +155,7 @@ Use `bridge ui`, or edit `~/.ai-bridge/config.json`. Every value is validated.
 | `claude_model` | *(empty)* | Empty = Claude Code's default, or `opus`, `sonnet`, ... |
 | `max_parallel_jobs` | 3 | Extra jobs wait in a queue |
 | `max_revisions` | 3 | How often one coder job can go back to Gemini |
+| `retention_days` | 30 | `bridge clean` removes finished jobs older than this; 0 keeps everything |
 | `job_timeout_min` | 20 | Per background job |
 | `ask_timeout_s` / `claude_timeout_s` | 240 / 300 | Per call |
 | `claude_asks_per_hour` | 20 | Limit for Gemini asking Claude |

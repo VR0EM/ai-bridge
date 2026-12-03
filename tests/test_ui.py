@@ -68,3 +68,34 @@ def test_settings_are_validated(panel):
 
 def test_writes_need_json(panel):
     assert panel("POST", "/api/on", {}, ctype="text/plain")[0] == 400
+
+
+def test_state_poll_starts_no_health_checks(panel, monkeypatch):
+    """The page polls /api/state every 5 s: it must not run doctor.checks() (agy, claude, bwrap)."""
+    from ai_bridge import doctor
+    calls = []
+    monkeypatch.setattr(doctor, "checks", lambda: calls.append(1) or [("ok", "t", "d", "")])
+    ui._health_cache.update(at=0.0, checks=None)
+    for _ in range(3):
+        status, s = panel("GET", "/api/state")
+        assert status == 200 and "checks" not in s
+    assert calls == []
+    for _ in range(3):  # cached for a minute
+        assert panel("GET", "/api/health")[1]["checks"] == [["ok", "t", "d", ""]]
+    assert len(calls) == 1
+    panel("GET", "/api/health?fresh=1")
+    assert len(calls) == 2
+
+
+def test_panel_saves_the_newer_settings(panel):
+    body = {"max_revisions": 5, "retention_days": 7, "linux_isolation": "none",
+            "linux_jail_extra_ro": ["/opt/tools"]}
+    status, r = panel("POST", "/api/config", body)
+    assert status == 200
+    assert {k: r["config"][k] for k in body} == body
+    assert panel("POST", "/api/config", {"retention_days": -1})[0] == 400
+
+
+def test_clean_from_the_panel(panel):
+    status, r = panel("POST", "/api/clean", {"dry_run": True})
+    assert status == 200 and r["removed"] == [] and r["days"] == config.load()["retention_days"]

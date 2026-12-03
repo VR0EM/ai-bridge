@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 import time
 
-from . import jobs, store
+from . import config, jobs, store
 
 
 def cmd_status(_args) -> None:
@@ -75,6 +75,20 @@ def cmd_result(args) -> None:
         print(text)
 
 
+def cmd_clean(args) -> None:
+    days = config.load()["retention_days"] if args.days is None else args.days
+    if days <= 0:
+        print("retention_days is 0: keeping all jobs. Use --days N to clean anyway.")
+        return
+    r = jobs.clean(days, dry_run=args.dry_run)
+    verb = "Would remove" if args.dry_run else "Removed"
+    print(f"{verb} {len(r['removed'])} finished job(s) older than {days} days "
+          f"({r['freed_bytes'] / 1e6:.1f} MB).")
+    if r["kept_for_review"]:
+        print(f"Kept {len(r['kept_for_review'])} coder job(s) whose changes still wait for "
+              f"approve or reject: {', '.join(r['kept_for_review'])}")
+
+
 def cmd_cancel(args) -> None:
     print(jobs.summary_line(jobs.cancel(args.job_id)))
 
@@ -136,6 +150,10 @@ def main() -> None:
     c = sub.add_parser("cancel", help="cancel a Gemini job")
     c.add_argument("job_id")
     c.set_defaults(func=cmd_cancel)
+    k = sub.add_parser("clean", help="remove finished Gemini jobs older than retention_days")
+    k.add_argument("--days", type=int, help="override retention_days for this run")
+    k.add_argument("--dry-run", action="store_true", help="only show what would be removed")
+    k.set_defaults(func=cmd_clean)
     sub.add_parser("install", help="register the bridge in Claude Code, Claude desktop and Antigravity"
                    ).set_defaults(func=cmd_install)
     u = sub.add_parser("uninstall", help="remove all registrations (keeps your data unless --purge)")

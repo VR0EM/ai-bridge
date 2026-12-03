@@ -241,3 +241,31 @@ def test_read_only_folder_roles_run_inside_the_folder_without_web_or_shell(fake_
 def test_job_ids_are_validated(bad):
     with pytest.raises(ValueError):
         jobs.load(bad)
+
+
+def _old_job(job_id: str, status: str, days_ago: int, **extra) -> Path:
+    from datetime import datetime, timedelta, timezone
+    d = jobs.JOBS_DIR / job_id
+    d.mkdir(parents=True)
+    stamp = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat(timespec="seconds")
+    (d / "job.json").write_text(json.dumps({"id": job_id, "status": status, "role": "researcher",
+                                            "created": stamp, "finished": stamp, **extra}))
+    (d / "result.md").write_text("x" * 1000)
+    return d
+
+
+def test_clean_removes_only_old_finished_jobs():
+    old = _old_job("aaaaaaaaaaaa0001", "done", 40)
+    recent = _old_job("aaaaaaaaaaaa0002", "done", 5)
+    running = _old_job("aaaaaaaaaaaa0003", "running", 40)
+    review = _old_job("aaaaaaaaaaaa0004", "done", 40, coder={"changed": True})
+    approved = _old_job("aaaaaaaaaaaa0005", "approved", 40, coder={"changed": True})
+    dry = jobs.clean(30, dry_run=True)
+    assert sorted(dry["removed"]) == ["aaaaaaaaaaaa0001", "aaaaaaaaaaaa0005"]
+    assert old.exists() and approved.exists()  # dry run removes nothing
+    r = jobs.clean(30)
+    assert sorted(r["removed"]) == ["aaaaaaaaaaaa0001", "aaaaaaaaaaaa0005"]
+    assert r["kept_for_review"] == ["aaaaaaaaaaaa0004"] and r["freed_bytes"] > 1000
+    assert not old.exists() and not approved.exists()
+    assert recent.exists() and running.exists() and review.exists()
+    assert jobs.clean(0)["removed"] == []  # 0 = keep everything
