@@ -51,6 +51,8 @@ LISTING_ROLES = READ_ONLY_ROLES & PATH_ROLES
 LISTING_MAX_LINES = 500
 LISTING_MAX_BYTES = 32_000
 LISTING_MAX_PATH = 300
+# The whole prompt stays below this (bytes), well under Linux's 128 KB per argv entry
+PROMPT_MAX_BYTES = 110_000
 
 # Folder roles may only look at normal folders inside the home folder.
 # Hidden top-level folders (.ssh, .gemini, .aws, ...) are always refused.
@@ -472,7 +474,8 @@ def prompt_for(job: dict, listing: str | None = None) -> tuple[str, str | None]:
     test = TEST_INSTRUCTION.format(command=job["test_command"]) if job.get("test_command") else ""
     revisions = job.get("revisions") or []
     if not revisions:
-        focus = review.prompt_block(job, job_dir(job["id"]))
+        rest = build_prompt(job["role"], job["task"], listing) + test
+        focus = review.prompt_block(job, job_dir(job["id"]), PROMPT_MAX_BYTES - len(rest.encode()) - 8)
         return build_prompt(job["role"], job["task"], listing, focus) + test, None
     feedback = REVISE_PROMPT.format(round=job.get("round", len(revisions) + 1),
                                     feedback=revisions[-1]["feedback"]) + test

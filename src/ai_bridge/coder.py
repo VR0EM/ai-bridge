@@ -94,7 +94,9 @@ def git(*args: str, git_dir: Path | None = None, work_tree: Path | None = None,
         cmd.append(f"--git-dir={git_dir}")
     if work_tree:
         cmd.append(f"--work-tree={work_tree}")
-    proc = subprocess.run([*cmd, *args], cwd=cwd, env=env, capture_output=True, text=True,
+    # Non-UTF-8 file contents or names must not crash us: replace what does not decode
+    proc = subprocess.run([*cmd, *args], cwd=cwd, env=env, capture_output=True,
+                          encoding="utf-8", errors="replace",
                           stdin=subprocess.DEVNULL, timeout=300)
     if check and proc.returncode != 0:
         raise CoderError(f"git {args[0]} failed: {proc.stderr.strip()[-400:]}")

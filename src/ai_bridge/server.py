@@ -337,6 +337,9 @@ def gemini_task(
         r = job["review"]
         files = r["stat"].strip().splitlines()[-1] if r["stat"].strip() else "no tracked files changed"
         note = f" Reviewing diff {r['spec']}: {files}."
+        if r.get("head") and not r.get("head_checked_out", True):
+            note += (" Note: that branch is not what is checked out (or there are uncommitted "
+                     "changes), so the files on disk differ from the reviewed version.")
         if r.get("untracked_total"):
             note += f" Plus {r['untracked_total']} new untracked file(s)."
     if job.get("repo"):
