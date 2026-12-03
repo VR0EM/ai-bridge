@@ -49,8 +49,11 @@ if os.environ.get("AI_BRIDGE_HOME"):
             d = os.path.join(args[args.index("--add-dir") + 1], ".agents", "agents")
             f_agent = os.path.join(d, args[args.index("--agent") + 1] + ".md")
             agent = open(f_agent).read() if os.path.exists(f_agent) else "MISSING"
+        settings = None  # the run's settings, as agy reads them (the bridge removes some after)
+        if "--settings" in args and os.path.exists(args[args.index("--settings") + 1]):
+            settings = json.load(open(args[args.index("--settings") + 1]))
         f.write(json.dumps({"args": args, "env": dict(os.environ), "cwd": os.getcwd(),
-                            "agent": agent}) + "\n")
+                            "agent": agent, "settings": settings}) + "\n")
 m = re.search(r"SLEEP(\d+)", prompt)
 if m:
     time.sleep(int(m.group(1)))

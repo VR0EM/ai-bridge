@@ -249,10 +249,11 @@ async def _run(argv: list[str], workdir: Path, env: dict, timeout_s: int,
         raise
 
 
-async def _run_parsed(args: list[str], workdir: Path, timeout_s: int, doing: str) -> dict:
+async def _run_parsed(args: list[str], workdir: Path, timeout_s: int, doing: str,
+                      role: str | None = None) -> dict:
     """Start agy the bridge's way (broker, and on Linux the jail), run it and parse its stream."""
     from . import launch  # launch imports this module
-    with launch.agy(args, cwd=workdir) as (argv, env):
+    with launch.agy(args, cwd=workdir, role=role) as (argv, env):
         out, err, returncode = await _run(argv, workdir, env, timeout_s, doing)
     stdout = out.decode("utf-8", errors="replace")
     stderr = err.decode("utf-8", errors="replace")
@@ -346,7 +347,11 @@ def _save_image(data: bytes, kind: str, conversation_id: str) -> Path:
 async def image(request: str, model: str, timeout_s: int, deny_commands: list[str]) -> dict:
     """Let Gemini make one image; return it with its saved path and Gemini's description."""
     args, workdir = await asyncio.to_thread(_prepare_image, request, model, timeout_s, deny_commands)
-    parsed = await _run_parsed(args, workdir, timeout_s, "making an image")
+    try:
+        parsed = await _run_parsed(args, workdir, timeout_s, "making an image", role="image")
+    finally:  # the work folder and its settings are only needed during the run
+        shutil.rmtree(workdir, ignore_errors=True)
+        Path(f"{workdir}.settings.json").unlink(missing_ok=True)
     if parsed["status"] != "SUCCESS" and not parsed["response"]:
         raise GeminiError(f"agy status {parsed['status']}: {parsed.get('error') or 'no image'}")
     try:

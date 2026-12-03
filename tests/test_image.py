@@ -86,7 +86,7 @@ def test_image_runs_in_default_mode_without_shell_or_web(fake_agy, home):
     args = call["args"]
     assert args[args.index("--mode") + 1] == "default"  # plan mode makes no images
     assert "--conversation" not in args  # every image is a fresh conversation
-    settings = json.loads(Path(args[args.index("--settings") + 1]).read_text())
+    settings = call["settings"]
     assert "command(*)" in settings["permissions"]["deny"]
     assert "read_url(*)" in settings["permissions"]["deny"]
     assert settings["permissions"]["allow"] == ["mcp(ai-bridge/*)"]  # only the bridge's own tools
@@ -94,6 +94,11 @@ def test_image_runs_in_default_mode_without_shell_or_web(fake_agy, home):
     assert Path(call["cwd"]).resolve().is_relative_to(gemini.IMAGE_WORK_DIR.resolve())
     prompt = args[args.index("-p") + 1]
     assert prompt.endswith("IMAGE a red fox") and "Do not copy" in prompt
+    # only the image generator: no files, no shell, no web
+    assert "tools: [generate_image]\n" in call["agent"]
+    # the work folder and its settings are gone after the run
+    assert not Path(call["cwd"]).exists()
+    assert not Path(args[args.index("--settings") + 1]).exists()
 
 
 def test_image_errors_when_gemini_made_none_or_a_fake(fake_agy, home):

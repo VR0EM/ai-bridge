@@ -62,9 +62,11 @@ AGENT_TOOLS = {
     "coder": ["read_file", "edit_file", "write_file", "run_command", "manage_task"],
     "reviewer": ["read_file"],
     "analyst": ["read_file"],
+    # gemini_image: only the image generator (no files, no shell, no web)
+    "image": ["generate_image"],
 }
 AGENT_BODY = (
-    "You are Gemini, working for the user through the ai-bridge as a {role}. "
+    "You are Gemini, working for the user through the ai-bridge in the role '{role}'. "
     "Do the task in the user's message with the tools you have. You have no web access: "
     "if something needs the web, say so in your answer instead."
 )
