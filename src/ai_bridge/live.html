@@ -41,7 +41,6 @@
   .time { color: var(--muted); font-family: var(--mono); font-size: 12px; }
   .sum { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
          -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-  .step { margin-top: 6px; font-size: 12px; color: var(--muted); border-left: 2px solid var(--gem); padding-left: 8px; }
   .meta { margin-top: 4px; font-size: 11px; color: var(--muted); }
   .out { font-weight: 600; font-size: 12px; }
   .out.good { color: var(--ok); } .out.warn { color: var(--warn); } .out.bad { color: var(--fail); } .out.dim { color: var(--muted); }
@@ -71,7 +70,7 @@
 <footer>Everything Gemini does through the bridge shows up here, as long as this window is open.</footer>
 
 <script>
-const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+let token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
 history.replaceState(null, "", "/live");
 const LABEL = { ask: "question", image: "image", researcher: "researcher", reviewer: "reviewer",
                 analyst: "analyst", coder: "coder" };
@@ -108,21 +107,21 @@ function ago(iso) {
 function card(r, running) {
   const c = el("div", "item" + (running ? " run" : ""));
   const top = el("div", "top");
-  top.appendChild(el("span", "role", LABEL[r.kind] || r.kind));
+  top.appendChild(el("span", "role", Object.hasOwn(LABEL, r.kind) ? LABEL[r.kind] : String(r.kind)));
   if (r.round > 1) top.appendChild(el("span", "time", "round " + r.round));
   top.appendChild(el("span", "grow"));
   if (running) top.appendChild(el("span", "time", r.status === "queued" ? "queued" : dur(r.elapsed_s)));
   else {
-    const [text, cls] = OUTCOME[r.outcome] || [r.outcome || r.status, "dim"];
+    const [text, cls] = Object.hasOwn(OUTCOME, r.outcome) ? OUTCOME[r.outcome] : [String(r.outcome || r.status), "dim"];
     top.appendChild(el("span", "out " + cls, text));
   }
   c.appendChild(top);
   c.appendChild(el("div", "sum", r.summary || "(no description)"));
-  if (running && r.step) c.appendChild(el("div", "step", r.step));
   const bits = [r.model];
   if (r.review) bits.push("diff " + r.review);
   if (r.branch) bits.push("branch " + r.branch);
-  if (!running) bits.push(`${dur(r.elapsed_s)} · ${ago(r.finished || r.started)}`);
+  if (r.detail) bits.push(r.detail);
+  if (!running) { bits.push(dur(r.elapsed_s)); bits.push(ago(r.finished || r.started)); }
   c.appendChild(el("div", "meta", bits.filter(Boolean).join(" · ")));
   return c;
 }
@@ -152,20 +151,30 @@ async function poll() {
     document.getElementById("state").textContent =
       !d.enabled ? "Bridge is off" : n ? `Working on ${n} thing${n > 1 ? "s" : ""}` : "Idle";
     document.title = !d.enabled ? "Gemini · bridge off" : n ? `● Gemini working (${n})` : "Gemini · idle";
-    document.getElementById("favicon").href = icon(n > 0);
+    document.getElementById("favicon").href = icon(d.enabled && n > 0);
     fill("running", d.running, true, "Nothing right now.");
     fill("recent", d.recent, false, "Nothing yet.");
   } catch (e) {
     document.getElementById("state").textContent = "Panel stopped? Run `bridge ui --live` again.";
     document.getElementById("head").className = "off";
+    document.title = "Gemini · not connected";
+    document.getElementById("favicon").href = icon(false);
+    fill("running", [], true, "Unknown: not connected to the bridge.");
+  } finally {
+    setTimeout(poll, 2000);  // one request at a time
   }
 }
+
+// the panel's Live button can send a new #token to this window: keep it out of the address bar
+window.addEventListener("hashchange", () => {
+  token = new URLSearchParams(location.hash.slice(1)).get("token") || token;
+  history.replaceState(null, "", "/live");
+});
 
 if (!token) {
   document.body.innerHTML = "<p style='padding:24px'>Open this window with <code>bridge ui --live</code>, or the Live button in the panel.</p>";
 } else {
   poll();
-  setInterval(poll, 2000);
 }
 </script>
 </body>

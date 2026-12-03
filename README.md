@@ -56,7 +56,7 @@ You never have to open the panel or the log; they are there when you want to loo
 
 ### Seeing what Gemini does
 
-- **Live window**: `bridge ui --live` (or the *Live window* button in the panel) opens a small window that shows what Gemini is working on right now: jobs, quick questions and images, with time running and Gemini's latest note, and what came of the last ones (approved, changes requested, rejected...). The window title says `● Gemini working (n)` while it works.
+- **Live window**: `bridge ui --live` (or the *Live window* button in the panel) opens a small window that shows what Gemini is working on right now: jobs, quick questions and images, with how long it has been working, and what came of the last ones (approved, changes requested, rejected...). The window title says `● Gemini working (n)` while it works.
 - **Report**: `bridge report [--days 30]`, and the *Gemini's share* card in the panel: how many questions, images and jobs per role, their outcomes, and how long Gemini worked.
 - **Coder commits** carry a git trailer, `Assisted-by: Gemini (<model>) via ai-bridge job <id>`, besides Gemini as author. It survives rebase and cherry-pick: `git log --format='%h %(trailers:key=Assisted-by,valueonly)'`.
 - **Images** get `<image>.provenance.json` next to them (model, who asked, why, the prompt). The image itself is left as it is: Gemini's images carry Google's Content Credentials (C2PA) that mark them as AI-made, and editing the file would break them.

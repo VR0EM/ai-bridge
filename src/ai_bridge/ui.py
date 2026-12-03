@@ -23,6 +23,7 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
+from urllib.parse import parse_qs, urlsplit
 
 from . import activity, config, doctor, installer, jobs, store
 
@@ -97,10 +98,10 @@ def open_app_window(url: str) -> bool:
     try:
         if sys.platform == "darwin":
             for app in APP_BROWSERS_MAC:
-                if subprocess.run(["open", "-Ra", app], capture_output=True).returncode == 0:
-                    subprocess.Popen(["open", "-na", app, "--args", f"--app={url}", size],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    return True
+                if subprocess.run(["open", "-Ra", app], capture_output=True, timeout=10).returncode == 0:
+                    # `open` returns once the app has the URL, so this waits briefly and is reaped
+                    return subprocess.run(["open", "-na", app, "--args", f"--app={url}", size],
+                                          capture_output=True, timeout=20).returncode == 0
         else:
             for name in APP_BROWSERS:
                 exe = shutil.which(name)
@@ -108,7 +109,7 @@ def open_app_window(url: str) -> bool:
                     subprocess.Popen([exe, f"--app={url}", size], stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL, start_new_session=True)
                     return True
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         pass
     return False
 
@@ -168,8 +169,8 @@ def make_handler(token: str, port_holder: dict):
                 elif path == "/api/live":
                     self._send(HTTPStatus.OK, activity.live())
                 elif path == "/api/report":
-                    days = int((self.path.split("days=") + ["30"])[1].split("&")[0] or 30)
-                    self._send(HTTPStatus.OK, activity.report(max(1, min(days, 3650))))
+                    days = parse_qs(urlsplit(self.path).query).get("days", ["30"])[0]
+                    self._send(HTTPStatus.OK, activity.report(activity.check_days(days)))
                 elif path == "/api/health":
                     self._send(HTTPStatus.OK, health(fresh="fresh=1" in self.path))
                 elif path == "/api/log":
@@ -178,6 +179,8 @@ def make_handler(token: str, port_holder: dict):
                     self._send(HTTPStatus.OK, {"entries": entries})
                 else:
                     self._send(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            except ValueError as e:
+                self._send(HTTPStatus.BAD_REQUEST, {"error": str(e)})
             except Exception as e:  # never crash the panel
                 self._send(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(e)})
 
