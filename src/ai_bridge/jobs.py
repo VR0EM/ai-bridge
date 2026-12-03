@@ -29,7 +29,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import coder, store
+from . import coder, review, store
 
 JOBS_DIR = store.HOME / "jobs"
 SLOTS_DIR = store.HOME / "slots"
@@ -271,12 +271,13 @@ def file_listing(root: str) -> str:
             f"<{tag}>\n{body}\n</{tag}>")
 
 
-def build_prompt(role: str, task: str, listing: str | None = None) -> str:
-    """Role prompt, then the file listing (if any), then the request header and the task."""
+def build_prompt(role: str, task: str, listing: str | None = None, focus: str | None = None) -> str:
+    """Role prompt, then the file listing and the changes to review (if any), then the request."""
     prompt = ROLE_PROMPTS[role]
-    if listing:
+    blocks = [b for b in (listing, focus) if b]
+    if blocks:
         intro, header = prompt.rstrip("\n").rsplit("\n\n", 1)
-        prompt = f"{intro}\n\n{listing}\n\n{header}\n"
+        prompt = "\n\n".join([intro, *blocks, header]) + "\n"
     return prompt + task
 
 
@@ -292,11 +293,17 @@ def check_test_command(command: str | None, role: str) -> str | None:
 
 
 def create(role: str, task: str, path: str | None, model: str, thread: str | None,
-           requested_by: str, depth: int, timeout_min: int, test_command: str | None = None) -> dict:
+           requested_by: str, depth: int, timeout_min: int, test_command: str | None = None,
+           diff: str | None = None) -> dict:
     if role not in ROLES:
         raise ValueError(f"Unknown role {role!r}. Choose from: {', '.join(sorted(ROLES))}.")
     test_command = check_test_command(test_command, role)
     cwd = check_review_path(path, role) if role in PATH_ROLES else None
+    review_info = diff_text = None
+    if diff and diff.strip():
+        if role != "reviewer":
+            raise ValueError("diff is only for reviewer jobs.")
+        review_info, diff_text = review.compute(cwd, diff)
     repo_info = None
     if role == "coder":
         repo_info = coder.check_repo(cwd)
@@ -315,6 +322,8 @@ def create(role: str, task: str, path: str | None, model: str, thread: str | Non
             continue
     d = job_dir(job_id)
     workdir = store.ensure_dir(d / "workdir")
+    if diff_text is not None:
+        review.save(d, diff_text)
     if role == "coder":
         workdir = d / "workspace"  # filled by the worker from trusted.git
     job = {
@@ -324,7 +333,7 @@ def create(role: str, task: str, path: str | None, model: str, thread: str | Non
         "requested_by": requested_by, "depth": depth, "timeout_min": timeout_min,
         "status": "queued", "created": now(), "started": None, "finished": None,
         "pid": None, "worker_started": False, "error": None, "warning": None, "usage": None,
-        "test_command": test_command, "round": 1, "revisions": [],
+        "test_command": test_command, "round": 1, "revisions": [], "review": review_info,
     }
     with _lock(job_id):
         _write(job)
@@ -463,7 +472,8 @@ def prompt_for(job: dict, listing: str | None = None) -> tuple[str, str | None]:
     test = TEST_INSTRUCTION.format(command=job["test_command"]) if job.get("test_command") else ""
     revisions = job.get("revisions") or []
     if not revisions:
-        return build_prompt(job["role"], job["task"], listing) + test, None
+        focus = review.prompt_block(job, job_dir(job["id"]))
+        return build_prompt(job["role"], job["task"], listing, focus) + test, None
     feedback = REVISE_PROMPT.format(round=job.get("round", len(revisions) + 1),
                                     feedback=revisions[-1]["feedback"]) + test
     conversation = job.get("conversation_id")
@@ -502,6 +512,8 @@ def summary_line(job: dict) -> str:
     where = f" path={job['path']}" if job.get("path") else ""
     if job.get("branch"):
         where += f" branch={job['branch']}"
+    if job.get("review"):
+        where += f" diff={job['review']['spec']}"
     task = job["task"].replace("\n", " ")
     task = task[:80] + ("..." if len(task) > 80 else "")
     return f"{job['id']}  {job['status']:9} {job['role']:10} {job['model']}{where}  {task}"
