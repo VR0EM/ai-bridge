@@ -145,7 +145,7 @@ def run(job_id: str) -> int:
     if is_coder:
         changes = coder.finalize(d, job["repo"]["base"], job_id,
                                  previous=revisions[-1]["previous_commit"] if revisions else None,
-                                 round_=int(job.get("round") or 1))
+                                 round_=int(job.get("round") or 1), model=job.get("model"))
         if not changes["changed"]:
             warning = (warning + "; " if warning else "") + "Gemini made no changes."
     store.atomic_write(d / "result.md", parsed["response"])

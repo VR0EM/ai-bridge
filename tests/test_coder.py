@@ -66,6 +66,8 @@ def test_coder_changes_end_up_on_a_branch_only_after_approval(fake_agy, repo):
     assert sh("rev-parse", "--abbrev-ref", "HEAD", cwd=repo).strip() == "main"
     assert "edited by gemini" in sh("show", f"{branch}:main.py", cwd=repo)
     assert sh("rev-parse", f"{branch}^", cwd=repo).strip() == head_before
+    trailers = sh("log", "-1", "--format=%(trailers:key=Assisted-by,valueonly)", branch, cwd=repo)
+    assert trailers.strip() == f"Gemini (gemini-4-neon-high) via ai-bridge job {job['id']}"
     assert not (jobs.job_dir(job["id"]) / "workspace").exists()
 
 

@@ -16,7 +16,7 @@ from mcp.server.mcpserver import Context, Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import actions, broker, claude, config, freshness, gemini, jobs, store
+from . import actions, activity, broker, claude, config, freshness, gemini, jobs, store
 from .actions import DATA_NOTICE, untrusted  # noqa: F401 (used below and by tests)
 
 AGENT = os.environ.get("AI_BRIDGE_AGENT", "")
@@ -250,8 +250,9 @@ async def gemini_ask(
             await asyncio.to_thread(gemini.save_conversation, thread, None)
         await asyncio.to_thread(
             store.append, AGENT, f"[question for Gemini] (why: {reason}) {question}"[: store.MAX_TEXT], thread)
-        async with _progress(ctx, "answering", cfg["ask_timeout_s"]):
-            result = await gemini.ask(question, thread, chosen, cfg["ask_timeout_s"], cfg["deny_commands"])
+        with activity.track("ask", question, chosen):
+            async with _progress(ctx, "answering", cfg["ask_timeout_s"]):
+                result = await gemini.ask(question, thread, chosen, cfg["ask_timeout_s"], cfg["deny_commands"])
         answer = result["response"]
         if store.is_enabled():
             await asyncio.to_thread(store.append, "gemini", answer[: store.MAX_TEXT], thread)
@@ -282,16 +283,28 @@ async def gemini_image(prompt: str, reason: str, model: str | None = None,
         await asyncio.to_thread(
             store.append, AGENT, f"[image request for Gemini] (why: {reason}) {prompt}"[: store.MAX_TEXT])
         try:
-            async with _progress(ctx, "making the image", cfg["ask_timeout_s"]):
-                result = await gemini.image(prompt, chosen, cfg["ask_timeout_s"], cfg["deny_commands"])
+            with activity.track("image", prompt, chosen) as tracked:
+                async with _progress(ctx, "making the image", cfg["ask_timeout_s"]):
+                    result = await gemini.image(prompt, chosen, cfg["ask_timeout_s"], cfg["deny_commands"])
+                tracked["detail"] = result["path"]
         except gemini.GeminiError as e:
             if store.is_enabled():
                 await asyncio.to_thread(store.append, "gemini", f"[image] failed: {e}"[: store.MAX_TEXT])
             raise
         if store.is_enabled():
             await asyncio.to_thread(store.append, "gemini", f"[image] {result['path']}")
+    credentials = activity.has_content_credentials(result["data"])
+    with suppress(OSError):
+        await asyncio.to_thread(activity.provenance_file, result["path"], {
+            "made_by": f"Gemini ({chosen}) via ai-bridge", "requested_by": AGENT or "unknown",
+            "reason": reason, "prompt": prompt, "created": activity._now(),
+            "content_credentials_c2pa": credentials,
+        })
     text = (f"Image from Gemini ({chosen}), {len(result['data'])} bytes, saved on the bridge host "
-            f"as {result['path']}. Gemini's description:\n"
+            f"as {result['path']} (provenance next to it in .provenance.json"
+            + ("; the file carries Google's Content Credentials (C2PA) marking it AI-made: keep the "
+               "file as is to keep them" if credentials else "") + "). "
+            "Tell the user this image was made by Gemini. Gemini's description:\n"
             + untrusted("gemini", result["response"] or "(none)"))
     return [text, Image(data=result["data"], format=result["kind"])]
 

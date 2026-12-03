@@ -19,6 +19,7 @@ The user's current branch is never touched.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -134,7 +135,14 @@ def prepare(job_dir: Path, repo: str, base: str) -> Path:
     return workspace
 
 
-def finalize(job_dir: Path, base: str, job_id: str, previous: str | None = None, round_: int = 1) -> dict:
+def trailer(job_id: str, model: str | None = None) -> str:
+    """Git trailer that says Gemini made a commit; it survives rebase and cherry-pick."""
+    model = model if model and re.fullmatch(r"[A-Za-z0-9._-]{1,80}", model) else "Gemini"
+    return f"Assisted-by: Gemini ({model}) via ai-bridge job {job_id}"
+
+
+def finalize(job_dir: Path, base: str, job_id: str, previous: str | None = None, round_: int = 1,
+             model: str | None = None) -> dict:
     """Turn the workspace into one commit on top of base and describe it.
 
     After a revision round, `previous` is the commit of the round before: the
@@ -153,7 +161,8 @@ def finalize(job_dir: Path, base: str, job_id: str, previous: str | None = None,
     if tree == base_tree:
         return {"changed": False, "commit": None, "stat": "", "risks": [], "since_previous": since,
                 "round": round_}
-    message = f"ai-bridge: changes from Gemini job {job_id}" + (f" (round {round_})" if round_ > 1 else "")
+    message = (f"ai-bridge: changes from Gemini job {job_id}" + (f" (round {round_})" if round_ > 1 else "")
+               + "\n\n" + trailer(job_id, model))
     commit = git("commit-tree", tree, "-p", base, "-m", message, git_dir=trusted, extra_env=AUTHOR).strip()
     git("update-ref", "refs/heads/result", commit, git_dir=trusted)
     stat = git("diff", "--stat", base, commit, git_dir=trusted)

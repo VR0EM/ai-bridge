@@ -122,7 +122,12 @@ def cmd_doctor(args) -> None:
 
 def cmd_ui(args) -> None:
     from . import ui
-    ui.serve(open_browser=not args.no_browser, port=args.port)
+    ui.serve(open_browser=not args.no_browser, port=args.port, live=args.live)
+
+
+def cmd_report(args) -> None:
+    from . import activity
+    print(activity.report_text(activity.report(args.days)))
 
 
 def main() -> None:
@@ -166,7 +171,12 @@ def main() -> None:
     g = sub.add_parser("ui", help="open the local settings panel in your browser")
     g.add_argument("--no-browser", action="store_true", help="only print the link")
     g.add_argument("--port", type=int, default=0, help="fixed port (default: a random free port)")
+    g.add_argument("--live", action="store_true",
+                   help="open the small live window that shows what Gemini is doing")
     g.set_defaults(func=cmd_ui)
+    rp = sub.add_parser("report", help="what Gemini did through the bridge (jobs, questions, images)")
+    rp.add_argument("--days", type=int, default=30, help="how far back (default 30)")
+    rp.set_defaults(func=cmd_report)
     args = p.parse_args()
     try:
         args.func(args)

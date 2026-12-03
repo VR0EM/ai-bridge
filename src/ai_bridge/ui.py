@@ -14,7 +14,9 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import shutil
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -22,7 +24,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 
-from . import config, doctor, installer, jobs, store
+from . import activity, config, doctor, installer, jobs, store
 
 _models_cache: list[dict] | None = None
 _models_lock = threading.Lock()
@@ -82,6 +84,35 @@ def health(fresh: bool = False) -> dict:
         return {"checks": _health_cache["checks"], "age_s": int(age)}
 
 
+PAGES = {"/": "ui.html", "/live": "live.html"}
+LIVE_SIZE = (420, 640)
+# Browsers that can open a page as a small app window without tabs or address bar
+APP_BROWSERS_MAC = ("Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium", "Arc")
+APP_BROWSERS = ("google-chrome", "chromium", "chromium-browser", "microsoft-edge", "brave-browser")
+
+
+def open_app_window(url: str) -> bool:
+    """Open `url` as a small app window in a Chromium browser, if there is one."""
+    size = f"--window-size={LIVE_SIZE[0]},{LIVE_SIZE[1]}"
+    try:
+        if sys.platform == "darwin":
+            for app in APP_BROWSERS_MAC:
+                if subprocess.run(["open", "-Ra", app], capture_output=True).returncode == 0:
+                    subprocess.Popen(["open", "-na", app, "--args", f"--app={url}", size],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return True
+        else:
+            for name in APP_BROWSERS:
+                exe = shutil.which(name)
+                if exe:
+                    subprocess.Popen([exe, f"--app={url}", size], stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def make_handler(token: str, port_holder: dict):
     class Handler(BaseHTTPRequestHandler):
         server_version = "ai-bridge-ui"
@@ -124,9 +155,9 @@ def make_handler(token: str, port_holder: dict):
 
         def do_GET(self):
             path = self.path.split("?")[0]
-            if path == "/":
+            if path in PAGES:
                 if self._guard(False):
-                    html = resources.files("ai_bridge").joinpath("ui.html").read_bytes()
+                    html = resources.files("ai_bridge").joinpath(PAGES[path]).read_bytes()
                     self._send(HTTPStatus.OK, html, "text/html; charset=utf-8")
                 return
             if not self._guard(True):
@@ -134,6 +165,11 @@ def make_handler(token: str, port_holder: dict):
             try:
                 if path == "/api/state":
                     self._send(HTTPStatus.OK, state())
+                elif path == "/api/live":
+                    self._send(HTTPStatus.OK, activity.live())
+                elif path == "/api/report":
+                    days = int((self.path.split("days=") + ["30"])[1].split("&")[0] or 30)
+                    self._send(HTTPStatus.OK, activity.report(max(1, min(days, 3650))))
                 elif path == "/api/health":
                     self._send(HTTPStatus.OK, health(fresh="fresh=1" in self.path))
                 elif path == "/api/log":
@@ -190,14 +226,15 @@ def make_server(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
     return srv, token
 
 
-def serve(open_browser: bool = True, port: int = 0) -> None:
+def serve(open_browser: bool = True, port: int = 0, live: bool = False) -> None:
     store.ensure_home()
     srv, token = make_server(port)
-    url = f"http://127.0.0.1:{srv.server_address[1]}/#token={token}"
-    print(f"ai-bridge panel: {url}")
+    url = f"http://127.0.0.1:{srv.server_address[1]}/{'live' if live else ''}#token={token}"
+    print(f"ai-bridge {'live window' if live else 'panel'}: {url}")
     print("Only reachable from this computer. Press Ctrl+C to stop.")
     if open_browser:
-        threading.Timer(0.5, webbrowser.open, args=(url,)).start()
+        opener = (lambda u: open_app_window(u) or webbrowser.open(u)) if live else webbrowser.open
+        threading.Timer(0.5, opener, args=(url,)).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

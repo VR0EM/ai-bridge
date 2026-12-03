@@ -99,3 +99,13 @@ def test_panel_saves_the_newer_settings(panel):
 def test_clean_from_the_panel(panel):
     status, r = panel("POST", "/api/clean", {"dry_run": True})
     assert status == 200 and r["removed"] == [] and r["days"] == config.load()["retention_days"]
+
+
+def test_live_window_and_report(panel):
+    status, html = panel("GET", "/live", tok=None)
+    assert status == 200 and "Gemini via ai-bridge" in html
+    assert panel("GET", "/api/live", tok=None)[0] == 401
+    status, live = panel("GET", "/api/live")
+    assert status == 200 and set(live) == {"enabled", "running", "recent"}
+    status, report = panel("GET", "/api/report?days=7")
+    assert status == 200 and report["days"] == 7

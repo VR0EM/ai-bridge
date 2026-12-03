@@ -69,6 +69,11 @@
   .meta { color: var(--muted); }
   .filters { display: flex; gap: 10px; margin-bottom: 10px; }
   .filters input { max-width: 220px; }
+  .share { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+  .stat { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .stat b { display: block; font-size: 22px; line-height: 1.2; }
+  .stat .meta { font-size: 12px; }
+  h2 .hint { text-transform: none; letter-spacing: 0; font-weight: 400; }
   @media (max-width: 860px) { main { grid-template-columns: 1fr; } .row { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -79,6 +84,7 @@
     <div class="sub" id="datadir"></div>
   </div>
   <div class="grow"></div>
+  <button id="live" title="A small window that shows what Gemini is doing right now">&#10022; Live window</button>
   <span class="pill" id="pill"><span class="dot"></span><span id="pilltext">...</span></span>
   <button id="toggle">...</button>
 </header>
@@ -131,6 +137,11 @@
       <button id="deep">Run live check</button>
       <span class="msg" id="deepmsg">Does a tiny real call to Gemini and Claude (about 30 seconds).</span>
     </div>
+  </section>
+
+  <section class="card wide">
+    <h2>Gemini's share <span class="hint" id="sharedays"></span></h2>
+    <div class="share" id="share"><div class="msg">Loading...</div></div>
   </section>
 
   <section class="card wide">
@@ -365,12 +376,40 @@ document.getElementById("clean").onclick = async () => {
   finally { b.disabled = false; }
 };
 
+document.getElementById("live").onclick = () => {
+  window.open("/live#token=" + encodeURIComponent(token), "aib-live", "popup,width=420,height=640");
+};
+
+async function refreshShare() {
+  try {
+    const r = await api("/api/report?days=30");
+    document.getElementById("sharedays").textContent = `last ${r.days} days`;
+    const box = document.getElementById("share");
+    box.replaceChildren();
+    const stat = (n, label, detail) => {
+      const d = el("div", "stat"); d.appendChild(el("b", "", String(n)));
+      d.appendChild(el("div", "", label)); if (detail) d.appendChild(el("div", "meta", detail));
+      box.appendChild(d);
+    };
+    stat(r.asks, "questions", "gemini_ask");
+    stat(r.images, "images", "gemini_image");
+    for (const role of Object.keys(r.roles).sort()) {
+      const info = r.roles[role];
+      const parts = Object.entries(info.outcomes).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`);
+      stat(info.total, role + " jobs", parts.join(", "));
+    }
+    const mins = Math.round(r.gemini_seconds / 60);
+    stat(mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`, "Gemini at work", "jobs and quick calls");
+  } catch (e) { /* the next refresh retries */ }
+}
+
 for (const id of ["thread", "search"]) document.getElementById(id).oninput = () => renderLog(false);
 
 if (!token) {
   document.body.innerHTML = "<p style='padding:40px'>Open this panel with the link printed by <code>bridge ui</code>.</p>";
 } else {
-  refresh(true); refreshHealth(false); pollLog();
+  refresh(true); refreshHealth(false); pollLog(); refreshShare();
+  setInterval(refreshShare, 30000);
   setInterval(pollLog, 2000);
   setInterval(() => refresh(false), 5000);
 }
