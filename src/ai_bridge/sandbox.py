@@ -26,11 +26,22 @@ list leaves search_web out. agy enforces that list: a tool not on it is not
 available, also not to subagents (they are not on it either). The bridge's own
 MCP tools stay available. Roles with web (researcher, gemini_ask) keep agy's
 full tool set.
+
+The folder or repo these roles work in is not ours, and agy loads customizations
+from it (agy 1.5.22, found with scripts/sandbox_probe.py --hooks-only):
+- .agents/hooks.json runs shell commands on the host, OUTSIDE the sandbox (it
+  could list ~/.ssh and reach the internet);
+- .agents/agents/<name>.md with our agent's name replaces our agent (and its
+  tool list);
+- GEMINI.md is loaded as instructions.
+So the agent gets a fresh random name per run and inheritCustomizations: false,
+which keeps all three out.
 """
 from __future__ import annotations
 
 import datetime
 import json
+import secrets
 from pathlib import Path
 
 from . import store
@@ -60,18 +71,24 @@ AGENT_BODY = (
 
 
 def agent_name(role: str) -> str:
-    return f"ai-bridge-{role}"
+    """A fresh name per run, so a folder's own .agents/agents/ cannot take its place."""
+    return f"ai-bridge-{role}-{secrets.token_hex(6)}"
 
 
-def agent_definition(role: str) -> str:
-    """agy agent file (.agents/agents/<name>.md) that limits `role` to its tools."""
+def agent_definition(role: str, name: str) -> str:
+    """agy agent file (.agents/agents/<name>.md) that limits `role` to its tools.
+
+    inheritCustomizations: false keeps the work folder's hooks, rules (GEMINI.md)
+    and agents out of the run.
+    """
     tools = AGENT_TOOLS[role]
     return (
         "---\n"
-        f"name: {agent_name(role)}\n"
+        f"name: {name}\n"
         f"description: ai-bridge {role} (tools limited by the bridge)\n"
         "mainAgent: true\n"
         "subagent: false\n"
+        "inheritCustomizations: false\n"
         f"tools: [{', '.join(tools)}]\n"
         "---\n"
         + AGENT_BODY.format(role=role) + "\n"
@@ -135,7 +152,7 @@ def agy_settings(deny_commands: list[str], *, read_only: bool, web: bool,
     if writable is not None:
         writable = Path(writable).resolve()
         home = Path.home().resolve()
-        if read_only or writable == home or writable in home.parents or set("()*") & set(str(writable)):
+        if read_only or writable == home or writable in home.parents or set("()*?[],\n\r") & set(str(writable)):
             raise ValueError(f"Refusing to make {writable} writable for Gemini's shell.")
     deny = [f"command({c})" for c in deny_commands]
     if read_only:

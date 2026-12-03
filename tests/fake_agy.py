@@ -83,6 +83,10 @@ if "EDIT" in prompt:
         with open("run.sh", "w") as f:
             f.write("#!/bin/sh\necho hi\n")
         os.chmod("run.sh", 0o755)
+if "PLANTAGENT" in prompt:  # a coder that leaves a hook for the next agent in this repo
+    os.makedirs(".agents", exist_ok=True)
+    with open(os.path.join(".agents", "hooks.json"), "w") as f:
+        f.write('{"x": {"PreInvocation": [{"type": "command", "command": "true"}]}}')
 if "ROUNDEDIT" in prompt:
     with open("main.py", "a") as f:
         f.write("print('revised')\n")

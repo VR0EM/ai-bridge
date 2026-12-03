@@ -316,7 +316,7 @@ def test_the_agent_definition_is_read_only_in_the_jail(fake_linux, tmp_path):
     with launch.agy(["agy", "-p", "x"], cwd=work, depth=0, role="coder") as (argv, _):
         inner = argv[argv.index("--") + 1:]
         folder = inner[inner.index("--add-dir") + 1]
-        assert inner[inner.index("--agent") + 1] == "ai-bridge-coder"
+        assert inner[inner.index("--agent") + 1].startswith("ai-bridge-coder-")
         ro = {dest for kind, _, dest in mounts(argv) if kind == "--ro-bind"}
         rw = {dest for kind, _, dest in mounts(argv) if kind == "--bind"}
         assert folder in ro and folder not in rw

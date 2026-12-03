@@ -47,8 +47,9 @@ def _agent(args: list[str], role: str | None):
     try:
         agents = folder / ".agents" / "agents"
         agents.mkdir(parents=True)
-        (agents / f"{sandbox.agent_name(role)}.md").write_text(sandbox.agent_definition(role))
-        yield [args[0], "--add-dir", str(folder), "--agent", sandbox.agent_name(role), *args[1:]], folder
+        name = sandbox.agent_name(role)
+        (agents / f"{name}.md").write_text(sandbox.agent_definition(role, name))
+        yield [args[0], "--add-dir", str(folder), "--agent", name, *args[1:]], folder
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
