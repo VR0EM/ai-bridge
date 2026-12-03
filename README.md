@@ -26,6 +26,12 @@ flowchart LR
 | Gemini → Claude | `claude_ask` | Ask Claude for feedback or a second opinion (text only, optional read access to a folder) |
 | Both | `post_note`, `read_notes` | A shared conversation log |
 
+Every tool carries MCP annotations (a title, and whether it only reads, can throw
+work away, or reaches outside the bridge), so the client can judge a call before
+making it. `gemini_ask` and `gemini_image` send a progress update every 10 seconds
+while Gemini works, and `gemini_wait` reports how many jobs have finished, when the
+client asks for progress.
+
 ## How Claude decides
 
 You give Claude the task; Claude decides whether Gemini would help, and then
