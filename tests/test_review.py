@@ -101,17 +101,76 @@ def test_diff_only_for_reviewers_at_the_repo_root(repo, fake_agy):
     sub = repo / "pkg"
     sub.mkdir()
     (sub / "a.py").write_text("a = 1\n")
-    with pytest.raises(ValueError, match="root folder"):
+    with pytest.raises(ValueError, match="reviewer with .diff. needs the root folder"):
         start(sub, "main")
 
 
-def test_big_diff_is_cut_to_fit_the_prompt(repo, fake_agy, monkeypatch):
+def test_big_diff_is_cut_to_fit_the_prompt(repo, fake_agy):
     (repo / "big.py").write_text("".join(f"line_{i} = {i}\n" for i in range(20000)))
     sh("add", "big.py", cwd=repo)
     job = start(repo, "HEAD")
     prompt, _ = jobs.prompt_for(jobs.load(job["id"]))
     assert "diff cut after" in prompt
-    assert len(prompt.encode()) < 100_000
+    assert len(prompt.encode()) <= jobs.PROMPT_MAX_BYTES
+
+
+def test_worst_case_prompt_stays_under_the_argv_limit(repo, fake_agy):
+    """Full listing, a 20,000-character task in multi-byte text, a big diff, many new files."""
+    for i in range(400):
+        (repo / f"untracked_{'ü' * 40}_{i}.py").write_text("x\n")
+    (repo / "big.py").write_text("".join(f"line_{i} = '{'é' * 20}'\n" for i in range(20000)))
+    sh("add", "big.py", cwd=repo)
+    job = start(repo, "HEAD", task="ü" * 20000)
+    listing = "L" * jobs.LISTING_MAX_BYTES
+    prompt, _ = jobs.prompt_for(jobs.load(job["id"]), listing)
+    assert len(prompt.encode()) < 131_072  # Linux MAX_ARG_STRLEN
+    assert "Review only these changes" in prompt and prompt.endswith("ü")
+
+
+def test_non_utf8_content_does_not_crash(repo, fake_agy):
+    (repo / "latin1.txt").write_bytes("caf\xe9 cr\xe8me\n".encode("latin-1"))
+    sh("add", "latin1.txt", cwd=repo)
+    prompt, _ = jobs.prompt_for(jobs.load(start(repo, "HEAD")["id"]))
+    assert "latin1.txt" in prompt
+
+
+def test_a_git_file_pointing_at_another_repo_is_refused(repo, tmp_path, fake_agy):
+    other = Path.home() / ".secret-repo"  # hidden folders may not be reviewed
+    other.mkdir()
+    sh("init", "-q", "-b", "main", cwd=other)
+    (other / "secret.txt").write_text("TOP SECRET\n")
+    sh("add", "-A", cwd=other)
+    sh("commit", "-qm", "s", cwd=other)
+    folder = Path.home() / "projects" / "innocent"
+    folder.mkdir()
+    (folder / "readme.md").write_text("hi\n")
+    (folder / ".git").write_text(f"gitdir: {other / '.git'}\n")
+    with pytest.raises(ValueError, match="may not read|root folder"):
+        start(folder, "HEAD")
+
+
+def test_untracked_symlinks_are_not_listed(repo, fake_agy):
+    (repo / "link_to_passwd").symlink_to("/etc/passwd")
+    (repo / "real_new.py").write_text("y = 2\n")
+    job = start(repo, "HEAD")
+    assert job["review"]["untracked"] == ["real_new.py"]
+
+
+def test_branch_not_checked_out_warns_claude_and_gemini(repo, fake_agy):
+    sh("checkout", "-q", "main", cwd=repo)
+    job = start(repo, " main...feature ")
+    assert job["review"]["spec"] == "main..feature"  # normalised, no stray whitespace
+    assert job["review"]["head_checked_out"] is False
+    prompt, _ = jobs.prompt_for(jobs.load(job["id"]))
+    assert "NOT that version" in prompt
+    sh("checkout", "-q", "feature", cwd=repo)
+    assert start(repo, "main..feature")["review"]["head_checked_out"] is True
+
+
+def test_mode_only_change_is_described(repo, fake_agy):
+    (repo / "main.py").chmod(0o755)
+    job = start(repo, "HEAD")
+    assert "main.py" in job["review"]["stat"]  # git lists a mode-only change in --stat too
 
 
 def test_hostile_file_names_stay_one_line(repo, fake_agy):
