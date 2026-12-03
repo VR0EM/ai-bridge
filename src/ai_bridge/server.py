@@ -286,6 +286,7 @@ def gemini_task(
     model: str | None = None,
     thread: str | None = None,
     test_command: str | None = None,
+    diff: str | None = None,
 ) -> str:
     """Start a background Gemini subagent job and get a job id back immediately.
 
@@ -297,6 +298,11 @@ def gemini_task(
     - reviewer: reviews the folder given in `path` (a normal folder inside the
       user's home) and returns issues plus 'VERDICT: APPROVE' or
       'VERDICT: CHANGES_REQUESTED'. Cannot modify files or run commands.
+      Optional `diff` reviews one set of changes in the git repository at `path`
+      (its root folder) instead of the whole folder: "main..my-branch" (what the
+      branch changed since it left main), "main" (everything that differs from
+      main now, uncommitted changes and new files included) or "HEAD" (only
+      uncommitted changes). Faster and more focused; use it for your own work.
     - analyst: analyses the files in `path` (same path rules as reviewer) that
       come from elsewhere, e.g. minified JS bundles, OpenAPI/Swagger specs, HAR
       exports or recon output. Treats them as untrusted data and returns a
@@ -324,9 +330,15 @@ def gemini_task(
         reason = _reason(reason)
         thread = store.check_thread(thread)
         job = jobs.create(role, task, path, chosen, thread, AGENT, depth, cfg["job_timeout_min"],
-                          test_command=test_command)
+                          test_command=test_command, diff=diff)
         store.append(AGENT, f"[job {job['id']} {role}] started (why: {reason}): {task}"[: store.MAX_TEXT], thread)
     note = ""
+    if job.get("review"):
+        r = job["review"]
+        files = r["stat"].strip().splitlines()[-1] if r["stat"].strip() else "no tracked files changed"
+        note = f" Reviewing diff {r['spec']}: {files}."
+        if r.get("untracked_total"):
+            note += f" Plus {r['untracked_total']} new untracked file(s)."
     if job.get("repo"):
         note = f" Working from commit {job['repo']['base'][:10]} on {job['repo']['branch']}."
         if job["repo"]["dirty"]:

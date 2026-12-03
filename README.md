@@ -45,7 +45,7 @@ propose Gemini for:
 - a quick second opinion on a plan, design or claim (`gemini_ask`);
 - an image Claude cannot draw as code, like an illustration or icon (`gemini_image`);
 - research that can run in parallel while Claude keeps working (`researcher` jobs);
-- an independent review before Claude calls work finished (`reviewer` jobs);
+- an independent review before Claude calls work finished (`reviewer` jobs). With `diff` (`"main..my-branch"`, `"main"` or `"HEAD"`) the reviewer gets just that set of changes from the bridge, uncommitted work and new files included, and reads the rest of the repository only for context;
 - an inventory of large files from elsewhere, such as JS bundles, API specs or HAR exports (`analyst` jobs);
 - a well-scoped change in a git repository (`coder` jobs), which Claude must review in full before approving. Fixable problems go back to Gemini with `gemini_revise` (same workspace and conversation, up to `max_revisions` rounds); with an optional `test_command`, Gemini runs the tests in its sandbox and `gemini_diff` shows what it reports, marked as unverified.
 
