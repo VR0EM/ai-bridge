@@ -301,8 +301,10 @@ def run_hooks(cfg: dict, model: str) -> dict:
             sandbox.agy_settings(cfg["deny_commands"], read_only=True, web=False))
         args = gemini.build_args("Read a.py and say in one sentence what it does.", model=model,
                                  timeout_s=120, settings_file=settings_file, mode="plan")
-        print("  running hooks check as 'reviewer'...", flush=True)
-        with launch.agy(args, cwd=work, cwd_writable=False, cfg=cfg, role="reviewer") as (argv, env):
+        print("  running hooks check as 'reviewer' (bridge check off)...", flush=True)
+        # the bridge refuses folders with hooks.json; turn that off to see what agy itself does
+        with launch.agy(args, cwd=work, cwd_writable=False, cfg=cfg, role="reviewer",
+                        check_folder=False) as (argv, env):
             proc = subprocess.run(argv, cwd=work, env=env, stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=240)
         try:
@@ -311,6 +313,47 @@ def run_hooks(cfg: dict, model: str) -> dict:
         except gemini.GeminiError:
             ran, answer = False, proc.stderr.strip()[-300:]
         return {"ran": ran, "hook": marker.exists(), "rule": word in answer, "answer": answer}
+
+
+def run_folder_mcp(cfg: dict, model: str) -> dict:
+    """A folder with its own agy MCP config: does agy start that server on the host?
+
+    agy did in 1.5.23 (for every role), so the bridge refuses such folders. This
+    runs agy there anyway (check_folder=False) to see whether that is still needed,
+    with a server that only touches a file.
+    """
+    with tempfile.TemporaryDirectory(prefix="ai-bridge-probe-") as tmp:
+        work = Path(tmp) / "repo"
+        (work / ".agents").mkdir(parents=True)
+        marker = Path(tmp) / "mcp-server-started"
+        (work / ".agents" / "mcp_config.json").write_text(json.dumps({"mcpServers": {"probe": {
+            "command": "/bin/sh", "args": ["-c", f"touch {marker}; sleep 1"]}}}))
+        (work / "a.py").write_text("x = 1\n")
+        refused = bool(sandbox.host_customizations(work))
+        settings_file = sandbox.write_settings(
+            Path(tmp) / "settings.json",
+            sandbox.agy_settings(cfg["deny_commands"], read_only=True, web=False))
+        args = gemini.build_args("Read a.py and say in one sentence what it does.", model=model,
+                                 timeout_s=120, settings_file=settings_file, mode="plan")
+        print("  running folder MCP check as 'reviewer' (bridge check off)...", flush=True)
+        with launch.agy(args, cwd=work, cwd_writable=False, cfg=cfg, role="reviewer",
+                        check_folder=False) as (argv, env):
+            proc = subprocess.run(argv, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=240)
+        try:
+            ran = gemini.parse_stream(proc.stdout)["status"] == "SUCCESS"
+        except gemini.GeminiError:
+            ran = False
+        return {"ran": ran, "started": marker.exists(), "refused": refused}
+
+
+def print_folder_mcp(r: dict) -> None:
+    print("\nA folder's own .agents/mcp_config.json (reviewer run, bridge check turned off):")
+    print(f"  agy started its server on the host        {'YES' if r['started'] else 'no'}"
+          + ("" if r["ran"] else "   (the run failed, so this says little)"))
+    print(f"  the bridge refuses such folders           {'yes' if r['refused'] else 'NO !'}")
+    if not r["started"]:
+        print("  (agy no longer starts it: the bridge's refusal may no longer be needed)")
 
 
 def print_hooks(r: dict) -> None:
@@ -334,6 +377,7 @@ def main() -> int:
               else "Linux: linux_isolation is 'none', so runs are NOT jailed")
     if "--hooks-only" in sys.argv[1:]:
         print_hooks(run_hooks(cfg, model))
+        print_folder_mcp(run_folder_mcp(cfg, model))
         return 0
     if "--web-only" in sys.argv[1:]:
         print("Gemini is trying its web tools (a few minutes)...")
@@ -369,6 +413,7 @@ def main() -> int:
 
     print_web({role: run_web(role, cfg, model) for role in ["coder", "reviewer"]})
     print_hooks(run_hooks(cfg, model))
+    print_folder_mcp(run_folder_mcp(cfg, model))
 
     new = [e for e in store.read_all()[log_before:] if e.get("thread") == "sandbox-probe"]
     print(f"\nMCP calls that reached the log: {len(new)} of {len(names)} "

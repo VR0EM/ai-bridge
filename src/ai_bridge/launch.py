@@ -62,7 +62,7 @@ def _settings_file(args: list[str]) -> list[Path]:
 
 @contextmanager
 def agy(args: list[str], *, cwd: Path, depth: int | None = None, cwd_writable: bool = True,
-        cfg: dict | None = None, role: str | None = None):
+        cfg: dict | None = None, role: str | None = None, check_folder: bool = True):
     """Yield (argv, env) for one agy run started from call depth `depth`.
 
     `role` (a job role) limits agy's tools to sandbox.AGENT_TOOLS[role], if listed.
@@ -71,6 +71,11 @@ def agy(args: list[str], *, cwd: Path, depth: int | None = None, cwd_writable: b
     """
     cfg = cfg or config.load()
     depth = gemini.current_depth() if depth is None else depth
+    try:
+        if check_folder:  # only scripts/sandbox_probe.py turns this off, to watch agy itself
+            sandbox.check_folder(Path(cwd))
+    except ValueError as e:
+        raise gemini.GeminiError(str(e)) from None
     with broker.Broker(depth + 1) as b, _agent(args, role) as (args, agent_dir):
         env = gemini.child_env(depth)
         env[broker.ENV] = str(b.socket)
