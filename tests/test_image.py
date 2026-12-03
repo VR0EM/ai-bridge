@@ -135,6 +135,10 @@ def test_gemini_image_tool_returns_the_image_and_the_path(fake_agy, home, monkey
     texts = " ".join(c.text for c in r.content if c.type == "text")
     assert len(images) == 1 and images[0].mime_type == "image/png"
     assert str(gemini.IMAGE_DIR) in texts
+    assert "made by Gemini" in texts
+    saved = [p for p in gemini.IMAGE_DIR.iterdir() if p.name.endswith(".provenance.json")]
+    info = json.loads(max(saved, key=lambda p: p.stat().st_mtime).read_text())
+    assert info["reason"] == "logo draft" and info["made_by"].startswith("Gemini")
     log = [e["text"] for e in store.read_all()]
     assert any(t.startswith("[image request for Gemini] (why: logo draft)") for t in log)
     assert any(t.startswith("[image]") and str(gemini.IMAGE_DIR) in t for t in log)

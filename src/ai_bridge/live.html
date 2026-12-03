@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gemini · idle</title>
+<link rel="icon" id="favicon" href="">
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #677085; --line: #e3e6ec; --chip: #eef1f6;
+    --gem: #3d6fe0; --gem2: #8a5cf0; --ok: #1f8a4c; --warn: #b7791f; --fail: #c53b3b; --claude: #c4703a;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #11141a; --card: #191d25; --text: #e6e9ef; --muted: #8c94a6; --line: #2a303b; --chip: #232833;
+            --gem: #7aa2ff; --gem2: #b08cff; --ok: #47c47e; --warn: #e2b04a; --fail: #f06a6a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: var(--card);
+           border-bottom: 1px solid var(--line); position: sticky; top: 0; }
+  .mark { width: 26px; height: 26px; flex: none; }
+  .mark path { fill: var(--muted); transition: fill .3s; }
+  .busy .mark path { fill: url(#g); }
+  .busy .mark { animation: breathe 2.4s ease-in-out infinite; }
+  @keyframes breathe { 0%, 100% { transform: scale(1) rotate(0); } 50% { transform: scale(1.12) rotate(12deg); } }
+  @media (prefers-reduced-motion: reduce) { .busy .mark { animation: none; } }
+  h1 { font-size: 14px; margin: 0; }
+  .state { color: var(--muted); font-size: 12px; }
+  .busy .state { color: var(--gem); font-weight: 600; }
+  .off .state { color: var(--fail); font-weight: 600; }
+  main { padding: 12px 16px 24px; display: grid; gap: 10px; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 8px 0 0; font-weight: 600; }
+  .item { background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; }
+  .item.run { border-color: var(--gem); box-shadow: 0 0 0 1px color-mix(in srgb, var(--gem) 25%, transparent); }
+  .top { display: flex; align-items: baseline; gap: 8px; }
+  .role { font-weight: 700; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--chip); }
+  .run .role { background: color-mix(in srgb, var(--gem) 15%, var(--chip)); color: var(--gem); }
+  .grow { flex: 1; }
+  .time { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+  .sum { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
+         -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .step { margin-top: 6px; font-size: 12px; color: var(--muted); border-left: 2px solid var(--gem); padding-left: 8px; }
+  .meta { margin-top: 4px; font-size: 11px; color: var(--muted); }
+  .out { font-weight: 600; font-size: 12px; }
+  .out.good { color: var(--ok); } .out.warn { color: var(--warn); } .out.bad { color: var(--fail); } .out.dim { color: var(--muted); }
+  .empty { color: var(--muted); padding: 6px 2px; }
+  footer { padding: 0 16px 16px; color: var(--muted); font-size: 11px; }
+</style>
+</head>
+<body>
+<header id="head">
+  <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" style="stop-color: var(--gem)"/><stop offset="1" style="stop-color: var(--gem2)"/></linearGradient></defs>
+    <path d="M14 2c.9 6.6 4.4 10.1 11 11-6.6.9-10.1 4.4-11 11-.9-6.6-4.4-10.1-11-11 6.6-.9 10.1-4.4 11-11z"/>
+    <path d="M26 20c.4 2.6 1.4 3.6 4 4-2.6.4-3.6 1.4-4 4-.4-2.6-1.4-3.6-4-4 2.6-.4 3.6-1.4 4-4z"/>
+  </svg>
+  <div>
+    <h1>Gemini via ai-bridge</h1>
+    <div class="state" id="state">connecting…</div>
+  </div>
+</header>
+<main>
+  <h2>Working now</h2>
+  <div id="running"></div>
+  <h2>Finished last</h2>
+  <div id="recent"></div>
+</main>
+<footer>Everything Gemini does through the bridge shows up here, as long as this window is open.</footer>
+
+<script>
+const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+history.replaceState(null, "", "/live");
+const LABEL = { ask: "question", image: "image", researcher: "researcher", reviewer: "reviewer",
+                analyst: "analyst", coder: "coder" };
+const OUTCOME = {
+  APPROVE: ["approved the change", "good"], CHANGES_REQUESTED: ["asked for changes", "warn"],
+  approved: ["approved, branch made", "good"], rejected: ["rejected", "dim"],
+  "awaiting review": ["waiting for Claude's review", "warn"], "no changes": ["made no changes", "dim"],
+  done: ["done", "good"], failed: ["failed", "bad"], cancelled: ["cancelled", "dim"], lost: ["stopped (process gone)", "dim"],
+};
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function dur(s) {
+  if (s == null) return "";
+  if (s < 60) return s + "s";
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+function ago(iso) {
+  if (!iso) return "";
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+  if (s < 86400) return Math.floor(s / 3600) + " h ago";
+  return Math.floor(s / 86400) + " d ago";
+}
+
+function card(r, running) {
+  const c = el("div", "item" + (running ? " run" : ""));
+  const top = el("div", "top");
+  top.appendChild(el("span", "role", LABEL[r.kind] || r.kind));
+  if (r.round > 1) top.appendChild(el("span", "time", "round " + r.round));
+  top.appendChild(el("span", "grow"));
+  if (running) top.appendChild(el("span", "time", r.status === "queued" ? "queued" : dur(r.elapsed_s)));
+  else {
+    const [text, cls] = OUTCOME[r.outcome] || [r.outcome || r.status, "dim"];
+    top.appendChild(el("span", "out " + cls, text));
+  }
+  c.appendChild(top);
+  c.appendChild(el("div", "sum", r.summary || "(no description)"));
+  if (running && r.step) c.appendChild(el("div", "step", r.step));
+  const bits = [r.model];
+  if (r.review) bits.push("diff " + r.review);
+  if (r.branch) bits.push("branch " + r.branch);
+  if (!running) bits.push(`${dur(r.elapsed_s)} · ${ago(r.finished || r.started)}`);
+  c.appendChild(el("div", "meta", bits.filter(Boolean).join(" · ")));
+  return c;
+}
+
+function fill(id, rows, running, empty) {
+  const box = document.getElementById(id);
+  box.replaceChildren();
+  if (!rows.length) box.appendChild(el("div", "empty", empty));
+  for (const r of rows) box.appendChild(card(r, running));
+}
+
+function icon(busy) {
+  const color = busy ? "%237a5cf0" : "%23999";
+  return "data:image/svg+xml," +
+    `%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='${color}' ` +
+    "d='M14 2c.9 6.6 4.4 10.1 11 11-6.6.9-10.1 4.4-11 11-.9-6.6-4.4-10.1-11-11 6.6-.9 10.1-4.4 11-11z'/%3E%3C/svg%3E";
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/live", { headers: { "X-Bridge-Token": token } });
+    if (!r.ok) throw new Error(r.statusText);
+    const d = await r.json();
+    const n = d.running.length;
+    const head = document.getElementById("head");
+    head.className = !d.enabled ? "off" : n ? "busy" : "";
+    document.getElementById("state").textContent =
+      !d.enabled ? "Bridge is off" : n ? `Working on ${n} thing${n > 1 ? "s" : ""}` : "Idle";
+    document.title = !d.enabled ? "Gemini · bridge off" : n ? `● Gemini working (${n})` : "Gemini · idle";
+    document.getElementById("favicon").href = icon(n > 0);
+    fill("running", d.running, true, "Nothing right now.");
+    fill("recent", d.recent, false, "Nothing yet.");
+  } catch (e) {
+    document.getElementById("state").textContent = "Panel stopped? Run `bridge ui --live` again.";
+    document.getElementById("head").className = "off";
+  }
+}
+
+if (!token) {
+  document.body.innerHTML = "<p style='padding:24px'>Open this window with <code>bridge ui --live</code>, or the Live button in the panel.</p>";
+} else {
+  poll();
+  setInterval(poll, 2000);
+}
+</script>
+</body>
+</html>

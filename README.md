@@ -54,6 +54,13 @@ work. Following up on an approved job needs no new permission. Claude stays
 responsible for the result and tells you in one line what Gemini contributed.
 You never have to open the panel or the log; they are there when you want to look.
 
+### Seeing what Gemini does
+
+- **Live window**: `bridge ui --live` (or the *Live window* button in the panel) opens a small window that shows what Gemini is working on right now: jobs, quick questions and images, with time running and Gemini's latest note, and what came of the last ones (approved, changes requested, rejected...). The window title says `● Gemini working (n)` while it works.
+- **Report**: `bridge report [--days 30]`, and the *Gemini's share* card in the panel: how many questions, images and jobs per role, their outcomes, and how long Gemini worked.
+- **Coder commits** carry a git trailer, `Assisted-by: Gemini (<model>) via ai-bridge job <id>`, besides Gemini as author. It survives rebase and cherry-pick: `git log --format='%h %(trailers:key=Assisted-by,valueonly)'`.
+- **Images** get `<image>.provenance.json` next to them (model, who asked, why, the prompt). The image itself is left as it is: Gemini's images carry Google's Content Credentials (C2PA) that mark them as AI-made, and editing the file would break them.
+
 ## Security model
 
 The bridge assumes that any message from the other agent can be wrong or manipulated (prompt injection), and limits what each side can do accordingly.
@@ -158,6 +165,8 @@ In Claude Code, the bridge also exposes four MCP prompts as slash commands (runn
 | Command | |
 |---|---|
 | `bridge ui` | Local settings panel in your browser: on/off, models, limits, danger list, jobs, live log, health |
+| `bridge ui --live` | Small live window: what Gemini is doing now and what came of it |
+| `bridge report` | Gemini's share: questions, images, jobs per role and their outcomes, time worked |
 | `bridge clean [--days N] [--dry-run]` | Remove finished Gemini jobs older than `retention_days` (coder changes that still wait for review are kept) |
 | `bridge on` / `bridge off` | Kill switch (off also stops running Gemini jobs) |
 | `bridge status` | Short status |
