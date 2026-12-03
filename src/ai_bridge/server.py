@@ -6,6 +6,8 @@ Who is talking is set by the AI_BRIDGE_AGENT environment variable
 from __future__ import annotations
 
 import asyncio
+import functools
+import inspect
 import os
 import sys
 from contextlib import asynccontextmanager, contextmanager, suppress
@@ -14,7 +16,7 @@ from mcp.server.mcpserver import Context, Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import actions, broker, claude, config, gemini, jobs, store
+from . import actions, broker, claude, config, freshness, gemini, jobs, store
 from .actions import DATA_NOTICE, untrusted  # noqa: F401 (used below and by tests)
 
 AGENT = os.environ.get("AI_BRIDGE_AGENT", "")
@@ -145,8 +147,31 @@ ANNOTATIONS = {
 }
 
 
+FRESHNESS = freshness.Freshness()
+
+
+def _with_note(result):
+    """Add the out-of-date notice (if any) to a tool result."""
+    note = FRESHNESS.note()
+    if not note:
+        return result
+    if isinstance(result, list):
+        return [*result, note]
+    return f"{result}\n\n{note}"
+
+
 def _tool(fn):
-    return mcp.tool(annotations=ANNOTATIONS[fn.__name__])(fn)
+    """Register fn as a tool with its annotations; its results carry the out-of-date notice."""
+    if inspect.iscoroutinefunction(fn):
+        @functools.wraps(fn)
+        async def wrapped(*args, **kwargs):
+            return _with_note(await fn(*args, **kwargs))
+    else:
+        @functools.wraps(fn)
+        def wrapped(*args, **kwargs):
+            return _with_note(fn(*args, **kwargs))
+    mcp.tool(annotations=ANNOTATIONS[fn.__name__])(wrapped)
+    return fn
 
 
 @_tool
