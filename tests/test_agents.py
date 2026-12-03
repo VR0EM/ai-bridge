@@ -23,6 +23,8 @@ def test_every_role_without_web_has_a_tool_list_without_web_tools(role):
     assert meta["mainAgent"] == "true" and meta["subagent"] == "false"
     # the work folder's own hooks, rules and agents stay out (they run outside the sandbox)
     assert meta["inheritCustomizations"] == "false"
+    # but the bridge's own MCP tools stay (folders with their own MCP config are refused)
+    assert meta["inheritMcp"] == "true"
     assert tools == sandbox.AGENT_TOOLS[role]
     assert not {"search_web", "read_url", "execute_url", "browser"} & set(tools)
 

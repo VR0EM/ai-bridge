@@ -36,6 +36,23 @@ from it (agy 1.5.22, found with scripts/sandbox_probe.py --hooks-only):
 - GEMINI.md is loaded as instructions.
 So the agent gets a fresh random name per run and inheritCustomizations: false,
 which keeps all three out.
+
+MCP servers are different (agy 1.5.23, macOS): a folder's mcp_config.json in
+.agents, .agent, _agents or _agent is started ON THE HOST, outside the sandbox,
+also with inheritCustomizations: false, for every role. agy reads these folders
+in the run's folder and in every folder above it up to the git root. No setting
+turns that off, so the bridge refuses to start agy in such a folder
+(host_customizations): mcp_config.json, and also hooks.json, plugins.json and
+plugins/ (today blocked or not loaded, but they can run commands too).
+With that check in place the agent gets inheritMcp: true, so Gemini keeps the
+bridge's own MCP tools (post_note, read_notes, claude_ask); without it, agy
+leaves all MCP servers out of the agent.
+
+Still open: agy's terminal sandbox lets commands write wherever
+trustedWorkspaces points (often the whole home folder), and per-run settings
+cannot narrow that list (agy 1.5.23, macOS). A deny rule write_file(<home>)
+does stop the terminal, but it also stops agy's own edit tools inside a coder
+workspace below home (there the deny wins over the allow), so it is not used.
 """
 from __future__ import annotations
 
@@ -72,6 +89,42 @@ AGENT_BODY = (
 )
 
 
+# agy customization roots and what in them can start programs on the host
+CUSTOMIZATION_DIRS = (".agents", ".agent", "_agents", "_agent")
+HOST_RUNNABLE = ("mcp_config.json", "hooks.json", "plugins.json", "plugins")
+
+
+def host_customizations(folder: Path) -> list[str]:
+    """agy files in `folder` or any folder above it that could start programs on the host.
+
+    On a case-insensitive file system (macOS) this also finds e.g. .Agents/MCP_config.json,
+    just as agy does.
+    """
+    found = []
+    start = Path(folder).absolute()
+    for d in [start, *start.parents]:
+        for name in CUSTOMIZATION_DIRS:
+            root = d / name
+            if not root.is_dir():
+                continue
+            for item in HOST_RUNNABLE:
+                p = root / item
+                if p.exists() or p.is_symlink():
+                    found.append(str(p))
+    return found
+
+
+def check_folder(folder: Path) -> None:
+    """Refuse to start agy where it would start a folder's own programs outside the sandbox."""
+    found = host_customizations(folder)
+    if found:
+        raise ValueError(
+            "Refusing to start Gemini here: agy would load this agy configuration and run its "
+            "programs on this machine, outside the sandbox: " + ", ".join(found[:5])
+            + (f" (and {len(found) - 5} more)" if len(found) > 5 else "")
+            + ". Use a copy of the folder without it.")
+
+
 def agent_name(role: str) -> str:
     """A fresh name per run, so a folder's own .agents/agents/ cannot take its place."""
     return f"ai-bridge-{role}-{secrets.token_hex(6)}"
@@ -81,7 +134,8 @@ def agent_definition(role: str, name: str) -> str:
     """agy agent file (.agents/agents/<name>.md) that limits `role` to its tools.
 
     inheritCustomizations: false keeps the work folder's hooks, rules (GEMINI.md)
-    and agents out of the run.
+    and agents out of the run; inheritMcp: true keeps the bridge's own MCP tools
+    (safe because check_folder refuses folders with their own MCP config).
     """
     tools = AGENT_TOOLS[role]
     return (
@@ -91,6 +145,7 @@ def agent_definition(role: str, name: str) -> str:
         "mainAgent: true\n"
         "subagent: false\n"
         "inheritCustomizations: false\n"
+        "inheritMcp: true\n"
         f"tools: [{', '.join(tools)}]\n"
         "---\n"
         + AGENT_BODY.format(role=role) + "\n"

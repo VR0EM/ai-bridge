@@ -29,7 +29,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import coder, review, store
+from . import coder, review, sandbox, store
 
 JOBS_DIR = store.HOME / "jobs"
 SLOTS_DIR = store.HOME / "slots"
@@ -301,6 +301,8 @@ def create(role: str, task: str, path: str | None, model: str, thread: str | Non
         raise ValueError(f"Unknown role {role!r}. Choose from: {', '.join(sorted(ROLES))}.")
     test_command = check_test_command(test_command, role)
     cwd = check_review_path(path, role) if role in PATH_ROLES else None
+    if cwd:
+        sandbox.check_folder(Path(cwd))  # say so now, not when the job starts
     review_info = diff_text = None
     if diff and diff.strip():
         if role != "reviewer":
