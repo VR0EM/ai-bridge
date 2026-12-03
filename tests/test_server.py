@@ -156,3 +156,66 @@ def test_long_results_come_in_parts():
     for bad in (0, 3, True):
         with pytest.raises(ValueError):
             server._result_part(text, bad)
+
+
+def test_tools_say_what_they_do_to_the_world():
+    params = StdioServerParameters(command=sys.executable, args=["-m", "ai_bridge.server"],
+                                   env={**os.environ, "AI_BRIDGE_AGENT": "claude"})
+
+    async def go():
+        async with Client(params) as c:
+            return {t.name: t for t in (await c.list_tools()).tools}
+    tools = asyncio.run(go())
+    assert set(tools) <= set(server.ANNOTATIONS)
+    for name in ("gemini_result", "gemini_diff", "gemini_jobs", "bridge_status"):
+        assert tools[name].annotations.read_only_hint is True, name
+    for name in ("gemini_reject", "gemini_cancel"):
+        assert tools[name].annotations.destructive_hint is True, name
+    for name in ("gemini_ask", "gemini_image", "gemini_task"):
+        a = tools[name].annotations
+        assert a.read_only_hint is False and a.open_world_hint is True, name
+    assert tools["gemini_approve"].annotations.read_only_hint is False
+    assert all(t.annotations.title for t in tools.values())
+    # the context parameter is filled in by the server, never by the model
+    assert all("ctx" not in (t.input_schema.get("properties") or {}) for t in tools.values())
+
+
+def test_gemini_wait_reports_progress(fake_agy):
+    a = jobs.create("researcher", "SLEEP3 a", None, "gemini-4-neon-high", None, "claude", 0, 1)
+    b = jobs.create("researcher", "b", None, "gemini-4-neon-high", None, "claude", 0, 1)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "ai_bridge.server"],
+                                   env={**os.environ, "AI_BRIDGE_AGENT": "claude"})
+    seen = []
+
+    async def on_progress(progress, total, message):
+        seen.append((progress, total, message))
+
+    async def go():
+        async with Client(params) as c:
+            return await c.call_tool("gemini_wait", {"job_ids": [a["id"], b["id"]], "max_wait_s": 60},
+                                     progress_callback=on_progress)
+    r = asyncio.run(go())
+    assert not r.is_error and seen
+    assert all(total == 2 and "job(s) finished" in msg for _, total, msg in seen)
+
+
+def test_long_gemini_calls_send_a_heartbeat(monkeypatch):
+    monkeypatch.setattr(server, "PROGRESS_EVERY_S", 0.05)
+    beats = []
+
+    class Ctx:
+        async def report_progress(self, progress, total=None, message=None):
+            beats.append((total, message))
+
+    class Broken:
+        async def report_progress(self, *a, **k):
+            raise RuntimeError("client went away")
+
+    async def go(ctx):
+        async with server._progress(ctx, "answering", 240):
+            await asyncio.sleep(0.2)
+        return "done"
+    assert asyncio.run(go(Ctx())) == "done"
+    assert len(beats) >= 2 and beats[0] == (240, "Gemini is answering (0 s)")
+    assert asyncio.run(go(Broken())) == "done"  # a failing notification never breaks the call
+    assert asyncio.run(go(None)) == "done"
