@@ -78,6 +78,8 @@ The bridge assumes that any message from the other agent can be wrong or manipul
 
 You can verify the sandbox yourself: `uv run python scripts/sandbox_probe.py` lets Gemini try to reach the network (curl, `bash -c`, Python sockets), read `~/.ssh`, write outside its folder and read a file outside its folder with its own tools, and checks the results from the host. `--hooks-only` checks that a folder's own hooks and `GEMINI.md` are not loaded. `--web-only` checks agy's web tools outside the terminal (`search_web`, the browser, `read_url_content`) against a page served on your machine.
 
+**Claude's own connectors.** Claude Code also loads your claude.ai connectors (Gmail, Drive, Calendar, ...). A Claude that reads Gemini's output could be steered by it into using them. If you don't need them in the sessions where you use the bridge, turn them off with `"disableClaudeAiConnectors": true` in Claude Code's settings, or `ENABLE_CLAUDEAI_MCP_SERVERS=false` in its environment (pointed out by Wimme).
+
 These measures reduce risk; they do not make an AI agent trustworthy. Review what a coder job changes before you approve it.
 
 ## Linux
