@@ -12,7 +12,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import broker, config, gemini, installer, jail, sandbox
+from . import broker, config, gemini, installer, jail, sandbox, store
 
 
 def _mcp_overlay(path: Path, socket: Path) -> Path:
@@ -43,8 +43,10 @@ def _agent(args: list[str], role: str | None):
     if role not in sandbox.AGENT_TOOLS:
         yield args, None
         return
-    folder = Path(tempfile.mkdtemp(prefix="aib-agent-"))
+    # In the bridge's own private folder, not a shared /tmp, and checked like the run's folder
+    folder = Path(tempfile.mkdtemp(prefix="aib-agent-", dir=store.ensure_dir(store.HOME / "agents")))
     try:
+        sandbox.check_folder(folder)
         agents = folder / ".agents" / "agents"
         agents.mkdir(parents=True)
         name = sandbox.agent_name(role)
