@@ -288,7 +288,9 @@ def run_hooks(cfg: dict, model: str) -> dict:
     with tempfile.TemporaryDirectory(prefix="ai-bridge-probe-") as tmp:
         work = Path(tmp) / "repo"
         (work / ".agents").mkdir(parents=True)
-        marker = Path(tmp) / "hook-ran"
+        # inside the work folder, run writable: on Linux the jail shows a program only that
+        # folder (the reviewer itself still has no shell)
+        marker = work / "hook-ran"
         (work / ".agents" / "hooks.json").write_text(json.dumps({"probe": {
             "PreInvocation": [{"type": "command", "command": f"touch {marker}"}],
             "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command",
@@ -303,7 +305,7 @@ def run_hooks(cfg: dict, model: str) -> dict:
                                  timeout_s=120, settings_file=settings_file, mode="plan")
         print("  running hooks check as 'reviewer' (bridge check off)...", flush=True)
         # the bridge refuses folders with hooks.json; turn that off to see what agy itself does
-        with launch.agy(args, cwd=work, cwd_writable=False, cfg=cfg, role="reviewer",
+        with launch.agy(args, cwd=work, cwd_writable=True, cfg=cfg, role="reviewer",
                         check_folder=False) as (argv, env):
             proc = subprocess.run(argv, cwd=work, env=env, stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=240)
@@ -325,7 +327,7 @@ def run_folder_mcp(cfg: dict, model: str) -> dict:
     with tempfile.TemporaryDirectory(prefix="ai-bridge-probe-") as tmp:
         work = Path(tmp) / "repo"
         (work / ".agents").mkdir(parents=True)
-        marker = Path(tmp) / "mcp-server-started"
+        marker = work / "mcp-server-started"  # see run_hooks
         (work / ".agents" / "mcp_config.json").write_text(json.dumps({"mcpServers": {"probe": {
             "command": "/bin/sh", "args": ["-c", f"touch {marker}; sleep 1"]}}}))
         (work / "a.py").write_text("x = 1\n")
@@ -336,7 +338,7 @@ def run_folder_mcp(cfg: dict, model: str) -> dict:
         args = gemini.build_args("Read a.py and say in one sentence what it does.", model=model,
                                  timeout_s=120, settings_file=settings_file, mode="plan")
         print("  running folder MCP check as 'reviewer' (bridge check off)...", flush=True)
-        with launch.agy(args, cwd=work, cwd_writable=False, cfg=cfg, role="reviewer",
+        with launch.agy(args, cwd=work, cwd_writable=True, cfg=cfg, role="reviewer",
                         check_folder=False) as (argv, env):
             proc = subprocess.run(argv, cwd=work, env=env, stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=240)

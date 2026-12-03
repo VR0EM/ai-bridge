@@ -58,6 +58,8 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
+import re
 import secrets
 from pathlib import Path
 
@@ -94,35 +96,74 @@ CUSTOMIZATION_DIRS = (".agents", ".agent", "_agents", "_agent")
 HOST_RUNNABLE = ("mcp_config.json", "hooks.json", "plugins.json", "plugins")
 
 
+def _names(d: Path) -> list[str]:
+    try:
+        return os.listdir(d)
+    except OSError:
+        return []
+
+
 def host_customizations(folder: Path) -> list[str]:
     """agy files in `folder` or any folder above it that could start programs on the host.
 
-    On a case-insensitive file system (macOS) this also finds e.g. .Agents/MCP_config.json,
-    just as agy does.
+    Both the path as given and its real path (symlinks resolved, which is what agy
+    sees) are walked. Names match ignoring case, also on case-sensitive file systems.
+    Fails closed: a customization folder that is a symlink (also a broken one) or
+    cannot be read counts as found.
     """
-    found = []
     start = Path(folder).absolute()
-    for d in [start, *start.parents]:
-        for name in CUSTOMIZATION_DIRS:
+    dirs: list[Path] = []
+    for chain in (start, Path(folder).resolve()):
+        for d in [chain, *chain.parents]:
+            if d not in dirs:
+                dirs.append(d)
+    found = []
+    for d in dirs:
+        for name in _names(d):
+            if name.casefold() not in CUSTOMIZATION_DIRS:
+                continue
             root = d / name
+            if root.is_symlink():
+                found.append(f"{root} (a symlink)")
+                continue
             if not root.is_dir():
                 continue
-            for item in HOST_RUNNABLE:
-                p = root / item
-                if p.exists() or p.is_symlink():
-                    found.append(str(p))
+            try:
+                inside = os.listdir(root)
+            except OSError:
+                found.append(f"{root} (cannot be read)")
+                continue
+            found.extend(str(root / item) for item in sorted(inside)
+                         if item.casefold() in HOST_RUNNABLE)
     return found
 
 
 def check_folder(folder: Path) -> None:
     """Refuse to start agy where it would start a folder's own programs outside the sandbox."""
     found = host_customizations(folder)
-    if found:
-        raise ValueError(
-            "Refusing to start Gemini here: agy would load this agy configuration and run its "
-            "programs on this machine, outside the sandbox: " + ", ".join(found[:5])
-            + (f" (and {len(found) - 5} more)" if len(found) > 5 else "")
-            + ". Use a copy of the folder without it.")
+    if not found:
+        return
+    here = Path(folder).resolve()
+    above = [f for f in found if not Path(f.split(" (")[0]).is_relative_to(here)]
+    advice = (" It sits in a folder above this one: remove or move it there."
+              if above else " Use a copy of the folder without it.")
+    raise ValueError(
+        "Refusing to start Gemini here: agy would load this agy configuration and run its "
+        "programs on this machine, outside the sandbox: " + ", ".join(found[:5])
+        + (f" (and {len(found) - 5} more)" if len(found) > 5 else "") + "." + advice)
+
+
+MCP_NAME_RE = re.compile(r"\A[A-Za-z0-9._-]{1,100}\Z")
+
+
+def other_global_mcp_servers() -> list[str]:
+    """MCP servers in agy's global config besides the bridge (agy loads them in every run)."""
+    try:
+        data = json.loads((Path.home() / ".gemini" / "config" / "mcp_config.json").read_text())
+    except (OSError, ValueError):
+        return []
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    return sorted(n for n in (servers or {}) if n != "ai-bridge")
 
 
 def agent_name(role: str) -> str:
@@ -145,7 +186,8 @@ def agent_definition(role: str, name: str) -> str:
         "mainAgent: true\n"
         "subagent: false\n"
         "inheritCustomizations: false\n"
-        "inheritMcp: true\n"
+        # the image role needs no MCP tools at all
+        f"inheritMcp: {'false' if role == 'image' else 'true'}\n"
         f"tools: [{', '.join(tools)}]\n"
         "---\n"
         + AGENT_BODY.format(role=role) + "\n"
@@ -212,6 +254,13 @@ def agy_settings(deny_commands: list[str], *, read_only: bool, web: bool,
         if read_only or writable == home or writable in home.parents or set("()*?[],\n\r") & set(str(writable)):
             raise ValueError(f"Refusing to make {writable} writable for Gemini's shell.")
     deny = [f"command({c})" for c in deny_commands]
+    # Only the bridge's MCP server: deny every other one from agy's global config
+    # (on Linux the jail already hides them)
+    for name in other_global_mcp_servers():
+        if not MCP_NAME_RE.match(name):
+            raise ValueError(f"agy's global MCP config has a server name the bridge cannot "
+                             f"deny safely: {name!r}. Rename or remove it.")
+        deny.append(f"mcp({name}/*)")
     if read_only:
         deny.append("command(*)")
     if not web:

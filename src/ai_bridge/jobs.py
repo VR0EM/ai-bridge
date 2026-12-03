@@ -449,8 +449,10 @@ def revise(job_id: str, feedback: str, max_revisions: int) -> dict:
     if job["status"] not in {"done", "failed", "cancelled"}:
         raise ValueError(f"Only a finished, failed or cancelled coder job can be revised "
                          f"(status: {job['status']}).")
-    if not coder.paths(job_dir(job_id))[1].is_dir():
+    workspace = coder.paths(job_dir(job_id))[1]
+    if not workspace.is_dir():
         raise ValueError("This job has no workspace anymore; start a new coder job.")
+    sandbox.check_folder(workspace)  # e.g. Gemini wrote .agents/mcp_config.json in the last round
     done = len(job.get("revisions") or [])
     if done >= max_revisions:
         raise ValueError(f"This job was already revised {done} time(s) (max_revisions). "
