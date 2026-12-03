@@ -1,6 +1,8 @@
 """Fake agy for tests. Behaviour depends on words in the prompt:
 SLEEP<n>  wait n seconds first      FAIL     exit 1 without a result
 PARTIAL   answer, then status ERROR  EMPTYERR status ERROR without an answer
+IMAGE     write a PNG into ~/.gemini/antigravity-cli/brain/<conversation>/
+          (IMAGEFAKE: a .png that is no image, IMAGENONE: only .system_generated)
 ROUNDEDIT append a line to main.py (a coder's revision round)
 A prompt asking for a test command gets a '## Test result' section in the answer.
 It records its arguments, environment and cwd in $AI_BRIDGE_HOME/fake_agy.log.
@@ -47,8 +49,11 @@ if os.environ.get("AI_BRIDGE_HOME"):
             d = os.path.join(args[args.index("--add-dir") + 1], ".agents", "agents")
             f_agent = os.path.join(d, args[args.index("--agent") + 1] + ".md")
             agent = open(f_agent).read() if os.path.exists(f_agent) else "MISSING"
+        settings = None  # the run's settings, as agy reads them (the bridge removes some after)
+        if "--settings" in args and os.path.exists(args[args.index("--settings") + 1]):
+            settings = json.load(open(args[args.index("--settings") + 1]))
         f.write(json.dumps({"args": args, "env": dict(os.environ), "cwd": os.getcwd(),
-                            "agent": agent}) + "\n")
+                            "agent": agent, "settings": settings}) + "\n")
 m = re.search(r"SLEEP(\d+)", prompt)
 if m:
     time.sleep(int(m.group(1)))
@@ -83,6 +88,16 @@ if "EDIT" in prompt:
         with open("run.sh", "w") as f:
             f.write("#!/bin/sh\necho hi\n")
         os.chmod("run.sh", 0o755)
+if "IMAGE" in prompt:
+    # Like agy's image-generator subagent: the image lands in agy's own brain folder
+    brain = os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli", "brain", conv)
+    os.makedirs(os.path.join(brain, ".system_generated", "media"), exist_ok=True)
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    with open(os.path.join(brain, ".system_generated", "media", "step_1.png"), "wb") as f:
+        f.write(png)
+    if "IMAGENONE" not in prompt:
+        with open(os.path.join(brain, "fox_123.png"), "wb") as f:
+            f.write(b"not really an image" if "IMAGEFAKE" in prompt else png)
 if "PLANTAGENT" in prompt:  # a coder that leaves a hook for the next agent in this repo
     os.makedirs(".agents", exist_ok=True)
     with open(os.path.join(".agents", "hooks.json"), "w") as f:

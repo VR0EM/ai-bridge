@@ -10,7 +10,7 @@ import os
 import sys
 from contextlib import contextmanager
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from . import actions, broker, claude, config, gemini, jobs, store
@@ -40,7 +40,7 @@ You can delegate work to Gemini (Google's model) through the user's ai-bridge.
 You decide when Gemini would help, but you ALWAYS ask the user first: one short
 sentence saying what you want Gemini to do and why (for example: "Shall I let a
 Gemini researcher compare X and Y while I build the first version? It saves time
-and gives a second source."). Only call gemini_ask or gemini_task after the user
+and gives a second source."). Only call gemini_ask, gemini_image or gemini_task after the user
 said yes. One yes covers exactly what you proposed; anything more needs a new yes.
 Following up on an approved job (gemini_wait, gemini_result, gemini_diff,
 gemini_approve, gemini_revise, gemini_reject) needs no new permission. You stay responsible for the result.
@@ -56,6 +56,8 @@ Gemini adds real value for:
   judged (minified JS bundles, OpenAPI/Swagger specs, HAR exports, recon output):
   an inventory of endpoints and notable findings with file:line. Use reviewer to
   judge your own work, analyst to understand someone else's files.
+- gemini_image: one image (illustration, icon, mock-up picture) when the user wants a
+  picture you cannot draw as code. Look at the result before you present it.
 - gemini_task role=coder: a well-scoped change in a git repository that can be done
   independently. Read gemini_diff completely before gemini_approve. Fixable problems:
   send it back with gemini_revise and concrete feedback. Reject changes outside the
@@ -172,6 +174,39 @@ async def gemini_ask(
     warning = f"Warning from agy: {result['warning']}" if result.get("warning") else None
     return (f"Answer from Gemini ({chosen}, thread '{thread}', {tokens} tokens).\n"
             + untrusted("gemini", answer, warning))
+
+
+async def gemini_image(prompt: str, reason: str, model: str | None = None) -> list:
+    """Let Gemini make one image (Claude cannot generate images itself) and get it back.
+
+    Only call this after the user approved it, like gemini_ask; `reason` is the
+    short reason you gave. Describe the image fully in `prompt`: subject, style,
+    colours, composition, text in the image. Each call is a fresh image, not a
+    conversation; for a variation, describe the change in a new prompt.
+
+    Gemini runs without web and without commands; its image generator makes the
+    picture and the bridge collects it (PNG, JPEG or WebP, at most 5 MB). You get
+    the image to look at, plus the path where it is saved on the bridge host.
+    Takes about a minute. Not for images of real people or anything secret.
+    """
+    with _friendly_errors():
+        cfg, chosen, _ = _gemini_preflight(model)
+        prompt = gemini.check_prompt(prompt, "Image request")
+        reason = _reason(reason)
+        await asyncio.to_thread(
+            store.append, AGENT, f"[image request for Gemini] (why: {reason}) {prompt}"[: store.MAX_TEXT])
+        try:
+            result = await gemini.image(prompt, chosen, cfg["ask_timeout_s"], cfg["deny_commands"])
+        except gemini.GeminiError as e:
+            if store.is_enabled():
+                await asyncio.to_thread(store.append, "gemini", f"[image] failed: {e}"[: store.MAX_TEXT])
+            raise
+        if store.is_enabled():
+            await asyncio.to_thread(store.append, "gemini", f"[image] {result['path']}")
+    text = (f"Image from Gemini ({chosen}), {len(result['data'])} bytes, saved on the bridge host "
+            f"as {result['path']}. Gemini's description:\n"
+            + untrusted("gemini", result["response"] or "(none)"))
+    return [text, Image(data=result["data"], format=result["kind"])]
 
 
 def _reason(reason: str) -> str:
@@ -411,8 +446,8 @@ if AGENT == "gemini":
 
 # The Gemini-calling tools are only available to Claude (the orchestrator)
 if AGENT == "claude":
-    for _tool in (gemini_ask, gemini_task, gemini_wait, gemini_jobs, gemini_result, gemini_cancel,
-                  gemini_diff, gemini_approve, gemini_revise, gemini_reject):
+    for _tool in (gemini_ask, gemini_image, gemini_task, gemini_wait, gemini_jobs, gemini_result,
+                  gemini_cancel, gemini_diff, gemini_approve, gemini_revise, gemini_reject):
         mcp.tool()(_tool)
 
 
