@@ -250,7 +250,7 @@ async def gemini_ask(
             await asyncio.to_thread(gemini.save_conversation, thread, None)
         await asyncio.to_thread(
             store.append, AGENT, f"[question for Gemini] (why: {reason}) {question}"[: store.MAX_TEXT], thread)
-        with activity.track("ask", question, chosen):
+        async with activity.atrack("ask", question, chosen):
             async with _progress(ctx, "answering", cfg["ask_timeout_s"]):
                 result = await gemini.ask(question, thread, chosen, cfg["ask_timeout_s"], cfg["deny_commands"])
         answer = result["response"]
@@ -283,7 +283,7 @@ async def gemini_image(prompt: str, reason: str, model: str | None = None,
         await asyncio.to_thread(
             store.append, AGENT, f"[image request for Gemini] (why: {reason}) {prompt}"[: store.MAX_TEXT])
         try:
-            with activity.track("image", prompt, chosen) as tracked:
+            async with activity.atrack("image", prompt, chosen) as tracked:
                 async with _progress(ctx, "making the image", cfg["ask_timeout_s"]):
                     result = await gemini.image(prompt, chosen, cfg["ask_timeout_s"], cfg["deny_commands"])
                 tracked["detail"] = result["path"]

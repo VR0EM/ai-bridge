@@ -166,12 +166,22 @@ def load(job_id: str) -> dict:
         return _read(job_id)
 
 
+def _seconds_since(stamp: str | None) -> int:
+    try:
+        return max(0, int((datetime.now(timezone.utc) - datetime.fromisoformat(stamp)).total_seconds()))
+    except (TypeError, ValueError):
+        return 0
+
+
 def update(job_id: str, only_if_active: bool = False, **fields) -> dict:
     """Atomically update fields. With only_if_active, a final status is never overwritten."""
     with _lock(job_id):
         job = _read(job_id)
         if only_if_active and job["status"] in FINAL:
             return job
+        if job["status"] == "running" and fields.get("status", "running") != "running":
+            # Gemini's own working time, per round; approving or rejecting later does not count
+            job["work_s"] = int(job.get("work_s") or 0) + _seconds_since(job.get("started"))
         job.update(fields)
         _write(job)
         return job

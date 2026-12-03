@@ -109,3 +109,8 @@ def test_live_window_and_report(panel):
     assert status == 200 and set(live) == {"enabled", "running", "recent"}
     status, report = panel("GET", "/api/report?days=7")
     assert status == 200 and report["days"] == 7
+
+
+def test_report_days_bad_input_is_a_400(panel):
+    assert panel("GET", "/api/report?days=abc")[0] == 400
+    assert panel("GET", "/api/report?mydays=7")[1]["days"] == 30

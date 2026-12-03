@@ -23,7 +23,7 @@ def test_a_quick_call_shows_while_it_runs_and_after():
     live = activity.live()
     assert not [r for r in live["running"] if r["kind"] == "ask"]
     [row] = [r for r in live["recent"] if r["kind"] == "ask"]
-    assert row["outcome"] == "done" and row["detail"] == "fine"
+    assert row["outcome"] == "done" and activity.calls()[0]["detail"] == "fine"
 
 
 def test_a_failed_call_is_marked_failed():
@@ -102,4 +102,58 @@ def test_provenance_file_sits_next_to_the_image_and_leaves_it_alone(tmp_path):
     assert side.name == "x.jpg.provenance.json" and json.loads(side.read_text())["made_by"].startswith("Gemini")
     assert img.read_bytes() == data
     assert activity.has_content_credentials(data) and not activity.has_content_credentials(b"\xff\xd8\xff" + b"\0" * 9)
-    assert oct(os.stat(side).st_mode & 0o777)
+    assert (os.stat(side).st_mode & 0o777) == 0o600
+
+
+def test_work_time_stops_when_the_run_stops(home_dir, fake_agy, monkeypatch):
+    """Approving a coder change a day later must not count as a day of Gemini's work."""
+    job = jobs.create("researcher", "find out", None, "gemini-x", None, "claude", 0, 1)
+    jobs.update(job["id"], status="running", started="2026-01-01T10:00:00+00:00")
+    monkeypatch.setattr(jobs, "_seconds_since", lambda _s: 120)
+    jobs.update(job["id"], status="done", finished=jobs.now())
+    jobs.update(job["id"], status="approved", finished=jobs.now())  # later: no extra time
+    assert activity.job_work_seconds(jobs.load(job["id"])) == 120
+
+
+def test_an_older_approved_job_without_work_time_counts_as_unknown():
+    job = {"status": "approved", "started": "2026-01-01T10:00:00+00:00", "finished": "2026-01-03T10:00:00+00:00"}
+    assert activity.job_work_seconds(job) is None
+
+
+def test_a_lost_call_gets_no_growing_time_and_stays_lost():
+    with activity.track("ask", "q", "m"):
+        pass
+    [p] = list(activity.ACTIVITY_DIR.glob("*.json"))
+    e = json.loads(p.read_text())
+    e.update(status="running", finished=None, pid=0)  # pid 0 would mean "my process group"
+    p.write_text(json.dumps(e))
+    assert activity.calls()[0]["status"] == "lost"
+    assert json.loads(p.read_text())["status"] == "lost"  # written back
+    [row] = activity.live()["recent"]
+    assert row["elapsed_s"] is None
+
+
+def test_pruning_never_removes_a_running_call(monkeypatch):
+    monkeypatch.setattr(activity, "KEEP", 1)
+    with activity.track("ask", "slow one", "m"):
+        for i in range(3):
+            with activity.track("ask", f"q{i}", "m"):
+                pass
+        assert [c["summary"] for c in activity.calls() if c["status"] == "running"] == ["slow one"]
+
+
+def test_async_tracking():
+    import asyncio
+
+    async def run():
+        async with activity.atrack("image", "a fox", "m") as extra:
+            extra["detail"] = "/x/images/abc.jpg"
+    asyncio.run(run())
+    [row] = activity.live()["recent"]
+    assert row["kind"] == "image" and row["detail"] == "abc.jpg"
+
+
+@pytest.mark.parametrize("days", [0, -5, 99999999999, "abc"])
+def test_report_days_are_checked(days):
+    with pytest.raises(ValueError):
+        activity.report(days)
