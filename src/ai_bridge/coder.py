@@ -42,9 +42,30 @@ DEFAULT_EXCLUDES = [
     ".tox/", ".venv/", "venv/", "*.egg-info/", "node_modules/", ".DS_Store",
     ".coverage", "htmlcov/", ".ipynb_checkpoints/", "target/debug/", "target/release/",
 ]
-RISKY_PATHS = (".github/", ".gitlab-ci", ".gitattributes", ".gitmodules", ".gitignore",
-               ".pre-commit-config", ".envrc", ".vscode/", "Makefile", "package.json",
-               "pyproject.toml", "setup.py", "Dockerfile", "docker-compose")
+# Files that run code or steer tools later. Matched on every path component,
+# ignoring case (macOS and Windows file systems ignore case): also in subfolders,
+# such as packages/web/package.json or docker/Dockerfile.
+RISKY_DIRS = {".github", ".gitlab", ".vscode", ".devcontainer", ".husky"}
+RISKY_NAMES = {".gitattributes", ".gitmodules", ".gitignore", ".envrc", "makefile",
+               "package.json", "pyproject.toml", "setup.py", "setup.cfg", "conftest.py"}
+RISKY_PREFIXES = (".pre-commit-config", ".gitlab-ci", "dockerfile", "docker-compose")
+# Instructions, hooks and MCP servers for AI tools: a change here steers Claude,
+# Gemini or another agent the next time you use them in this repository.
+AGENT_DIRS = {".agents", ".agent", "_agents", "_agent", ".claude", ".cursor", ".gemini",
+              ".windsurf", ".codex"}
+AGENT_NAMES = {"claude.md", "gemini.md", "agents.md", ".mcp.json", "mcp_config.json",
+               "hooks.json", ".cursorrules", ".windsurfrules"}
+
+
+def sensitive(path: str) -> str | None:
+    """Why a changed path needs extra attention, or None."""
+    parts = [p.casefold() for p in path.split("/")]
+    name = parts[-1]
+    if AGENT_DIRS & set(parts[:-1]) or name in AGENT_NAMES:
+        return "AI agent config changed (steers Claude, Gemini or other agents later)"
+    if RISKY_DIRS & set(parts[:-1]) or name in RISKY_NAMES or name.startswith(RISKY_PREFIXES):
+        return "sensitive file changed"
+    return None
 
 
 class CoderError(ValueError):
@@ -162,8 +183,9 @@ def risks(trusted: Path, base: str, commit: str) -> list[str]:
             found.append(f"made executable: {path}")
         elif new_mode == "160000":
             found.append(f"submodule: {path}")
-        if any(path.startswith(r) or path == r.rstrip("/") for r in RISKY_PATHS):
-            found.append(f"sensitive file changed: {path}")
+        why = sensitive(path)
+        if why:
+            found.append(f"{why}: {path}")
     return found
 
 
