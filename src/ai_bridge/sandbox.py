@@ -14,11 +14,34 @@ throwaway self-signed one. Its private key is never stored.
 
 Read-only roles additionally get command(*) denied, so they cannot run shell
 commands at all.
+
+Web tools outside the terminal (scripts/sandbox_probe.py --web-only, agy 1.5.22,
+macOS): read_url_content, open_browser_url and browser_subagent never reached a
+page on this machine's network address. search_web, however, works in every role,
+also coder and reviewer: agy has no permission rule for it, so a search query
+can carry data out and search results can bring web text in.
+
+So roles without web start agy as a custom agent (agent_definition) whose tool
+list leaves search_web out. agy enforces that list: a tool not on it is not
+available, also not to subagents (they are not on it either). The bridge's own
+MCP tools stay available. Roles with web (researcher, gemini_ask) keep agy's
+full tool set.
+
+The folder or repo these roles work in is not ours, and agy loads customizations
+from it (agy 1.5.22, found with scripts/sandbox_probe.py --hooks-only):
+- .agents/hooks.json runs shell commands on the host, OUTSIDE the sandbox (it
+  could list ~/.ssh and reach the internet);
+- .agents/agents/<name>.md with our agent's name replaces our agent (and its
+  tool list);
+- GEMINI.md is loaded as instructions.
+So the agent gets a fresh random name per run and inheritCustomizations: false,
+which keeps all three out.
 """
 from __future__ import annotations
 
 import datetime
 import json
+import secrets
 from pathlib import Path
 
 from . import store
@@ -30,6 +53,46 @@ CA_LOCK = SANDBOX_DIR / "ca.lock"
 # so connections are refused immediately instead of hanging.
 BLACKHOLE_ADDRESS = "127.0.0.1:9"
 BRIDGE_TOOLS_RULE = "mcp(ai-bridge/*)"
+
+# agy's tool groups per role (names from agy's own agent docs, agy 1.5.22):
+# read_file = read, list and search files; edit_file/write_file = change files;
+# run_command + manage_task = the terminal (in its sandbox). Left out on purpose:
+# search_web, the browser and URL tools, subagents, scheduling.
+AGENT_TOOLS = {
+    "coder": ["read_file", "edit_file", "write_file", "run_command", "manage_task"],
+    "reviewer": ["read_file"],
+    "analyst": ["read_file"],
+}
+AGENT_BODY = (
+    "You are Gemini, working for the user through the ai-bridge as a {role}. "
+    "Do the task in the user's message with the tools you have. You have no web access: "
+    "if something needs the web, say so in your answer instead."
+)
+
+
+def agent_name(role: str) -> str:
+    """A fresh name per run, so a folder's own .agents/agents/ cannot take its place."""
+    return f"ai-bridge-{role}-{secrets.token_hex(6)}"
+
+
+def agent_definition(role: str, name: str) -> str:
+    """agy agent file (.agents/agents/<name>.md) that limits `role` to its tools.
+
+    inheritCustomizations: false keeps the work folder's hooks, rules (GEMINI.md)
+    and agents out of the run.
+    """
+    tools = AGENT_TOOLS[role]
+    return (
+        "---\n"
+        f"name: {name}\n"
+        f"description: ai-bridge {role} (tools limited by the bridge)\n"
+        "mainAgent: true\n"
+        "subagent: false\n"
+        "inheritCustomizations: false\n"
+        f"tools: [{', '.join(tools)}]\n"
+        "---\n"
+        + AGENT_BODY.format(role=role) + "\n"
+    )
 
 
 def ensure_dummy_ca() -> Path:
@@ -75,8 +138,22 @@ def no_network_settings() -> dict:
     }
 
 
-def agy_settings(deny_commands: list[str], *, read_only: bool, web: bool) -> dict:
-    """Full per-run settings for agy (they are added on top of the global settings)."""
+def agy_settings(deny_commands: list[str], *, read_only: bool, web: bool,
+                 writable: Path | None = None) -> dict:
+    """Full per-run settings for agy (they are added on top of the global settings).
+
+    `writable`: the run's own folder, where sandboxed shell commands may write.
+    agy's terminal sandbox only lets commands write where a write_file rule
+    allows it, not in the working folder by itself (agy 1.5.22, macOS), so
+    without it a coder's builds, installs and test caches fail. agy's own file
+    tools do not need the rule. The path is resolved: the sandbox sees real
+    paths (/var -> /private/var on macOS).
+    """
+    if writable is not None:
+        writable = Path(writable).resolve()
+        home = Path.home().resolve()
+        if read_only or writable == home or writable in home.parents or set("()*?[],\n\r") & set(str(writable)):
+            raise ValueError(f"Refusing to make {writable} writable for Gemini's shell.")
     deny = [f"command({c})" for c in deny_commands]
     if read_only:
         deny.append("command(*)")
@@ -90,7 +167,8 @@ def agy_settings(deny_commands: list[str], *, read_only: bool, web: bool) -> dic
         "permissions": {
             # Per-run allow rules replace the global ones, so the bridge's own
             # tools (post_note, read_notes, claude_ask) must be allowed here too
-            "allow": [BRIDGE_TOOLS_RULE, *(["read_url(*)"] if web else [])],
+            "allow": [BRIDGE_TOOLS_RULE, *(["read_url(*)"] if web else []),
+                      *([f"write_file({writable})"] if writable else [])],
             "deny": deny,
         },
     }

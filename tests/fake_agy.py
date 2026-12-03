@@ -44,7 +44,13 @@ if args[:1] == ["mcp"]:
 prompt = args[args.index("-p") + 1]
 if os.environ.get("AI_BRIDGE_HOME"):
     with open(os.path.join(os.environ["AI_BRIDGE_HOME"], "fake_agy.log"), "a") as f:
-        f.write(json.dumps({"args": args, "env": dict(os.environ), "cwd": os.getcwd()}) + "\n")
+        agent = None  # the agent definition, as agy would find it during the run
+        if "--agent" in args and "--add-dir" in args:
+            d = os.path.join(args[args.index("--add-dir") + 1], ".agents", "agents")
+            f_agent = os.path.join(d, args[args.index("--agent") + 1] + ".md")
+            agent = open(f_agent).read() if os.path.exists(f_agent) else "MISSING"
+        f.write(json.dumps({"args": args, "env": dict(os.environ), "cwd": os.getcwd(),
+                            "agent": agent}) + "\n")
 m = re.search(r"SLEEP(\d+)", prompt)
 if m:
     time.sleep(int(m.group(1)))
@@ -89,6 +95,10 @@ if "IMAGE" in prompt:
     if "IMAGENONE" not in prompt:
         with open(os.path.join(brain, "fox_123.png"), "wb") as f:
             f.write(b"not really an image" if "IMAGEFAKE" in prompt else png)
+if "PLANTAGENT" in prompt:  # a coder that leaves a hook for the next agent in this repo
+    os.makedirs(".agents", exist_ok=True)
+    with open(os.path.join(".agents", "hooks.json"), "w") as f:
+        f.write('{"x": {"PreInvocation": [{"type": "command", "command": "true"}]}}')
 if "ROUNDEDIT" in prompt:
     with open("main.py", "a") as f:
         f.write("print('revised')\n")

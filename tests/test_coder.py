@@ -95,6 +95,15 @@ def test_coder_settings_allow_commands_but_no_web(fake_agy, repo):
     assert "command(*)" not in settings["permissions"]["deny"]
     assert "read_url(*)" in settings["permissions"]["deny"]
     assert settings["sandboxProxy"]["http"]["address"] == "127.0.0.1:9"
+    # the shell may write in the job's own copy, and nowhere else
+    workspace = Path(call["cwd"]).resolve()
+    assert workspace.name == "workspace" and workspace != repo.resolve()
+    assert [r for r in settings["permissions"]["allow"] if r.startswith("write_file(")] == \
+        [f"write_file({workspace})"]
+    # agy has no permission rule for search_web: the coder runs as an agent without it
+    assert args[args.index("--agent") + 1].startswith("ai-bridge-coder-")
+    assert "tools: [read_file, edit_file, write_file, run_command, manage_task]" in call["agent"]
+    assert not Path(args[args.index("--add-dir") + 1]).exists()  # cleaned up after the run
 
 
 def test_no_changes_and_reject(fake_agy, repo):
@@ -257,3 +266,24 @@ def test_review_tools_show_rounds_and_the_reported_test_result(fake_agy, repo, m
     assert any(t.startswith(f"[job {job_id} coder] round 2 done") for t in log)
     with pytest.raises(Exception, match="Feedback is empty"):
         server.gemini_revise(job_id, "  ")
+
+
+@pytest.mark.parametrize("path, why", [
+    (".gitattributes", "sensitive"), (".GitHub/workflows/x.yml", "sensitive"),
+    ("MAKEFILE", "sensitive"), ("packages/web/package.json", "sensitive"),
+    ("docker/Dockerfile.dev", "sensitive"), ("tests/conftest.py", "sensitive"),
+    (".agents/hooks.json", "agent"), ("sub/.agents/agents/x.md", "agent"),
+    ("CLAUDE.md", "agent"), ("docs/GEMINI.md", "agent"), (".mcp.json", "agent"),
+    (".claude/settings.json", "agent"), (".cursor/rules/a.mdc", "agent"),
+    ("src/app.py", None), ("README.md", None), ("docs/agents-overview.md", None),
+])
+def test_sensitive_paths_any_depth_any_case(path, why):
+    from ai_bridge import coder
+    got = coder.sensitive(path)
+    assert (got is None) if why is None else (why in got.lower() and got)
+
+
+def test_planted_agent_config_is_flagged(fake_agy, repo):
+    done = wait(start(repo, "PLANTAGENT")["id"])
+    risks = "\n".join(done["coder"]["risks"])
+    assert "AI agent config changed (steers Claude, Gemini or other agents later): .agents/hooks.json" in risks

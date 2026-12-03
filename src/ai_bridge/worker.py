@@ -96,7 +96,8 @@ def run(job_id: str) -> int:
     settings_file = sandbox.write_settings(
         d / "settings.json",
         sandbox.agy_settings(cfg["deny_commands"], read_only=job["role"] in jobs.READ_ONLY_ROLES,
-                             web=job["role"] in jobs.WEB_ROLES),
+                             web=job["role"] in jobs.WEB_ROLES,
+                             writable=Path(job["cwd"]) if is_coder else None),
     )
     timeout_s = int(job["timeout_min"]) * 60
     listing = jobs.file_listing(job["path"]) if job["role"] in jobs.LISTING_ROLES else None
@@ -109,7 +110,8 @@ def run(job_id: str) -> int:
 
     try:
         with launch.agy(args, cwd=Path(job["cwd"]), depth=int(job["depth"]), cfg=cfg,
-                        cwd_writable=job["role"] not in jobs.READ_ONLY_ROLES) as (argv, env):
+                        cwd_writable=job["role"] not in jobs.READ_ONLY_ROLES,
+                        role=job["role"]) as (argv, env):
             _agy = subprocess.Popen(argv, cwd=job["cwd"], env=env,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True, start_new_session=True)

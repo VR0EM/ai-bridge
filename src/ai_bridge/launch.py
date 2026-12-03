@@ -6,7 +6,9 @@ every agy run the bridge makes gets the same cage.
 from __future__ import annotations
 
 import json
+import shutil
 import sys
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -31,6 +33,27 @@ def _mcp_overlay(path: Path, socket: Path) -> Path:
     return path
 
 
+@contextmanager
+def _agent(args: list[str], role: str | None):
+    """Start agy as the bridge's agent for `role`, if the role has a tool list.
+
+    The definition lives in its own temporary folder, passed with --add-dir:
+    nothing is written to the user's repo or home folder. Yields (args, folder).
+    """
+    if role not in sandbox.AGENT_TOOLS:
+        yield args, None
+        return
+    folder = Path(tempfile.mkdtemp(prefix="aib-agent-"))
+    try:
+        agents = folder / ".agents" / "agents"
+        agents.mkdir(parents=True)
+        name = sandbox.agent_name(role)
+        (agents / f"{name}.md").write_text(sandbox.agent_definition(role, name))
+        yield [args[0], "--add-dir", str(folder), "--agent", name, *args[1:]], folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _settings_file(args: list[str]) -> list[Path]:
     if "--settings" in args:
         return [Path(args[args.index("--settings") + 1])]
@@ -39,15 +62,16 @@ def _settings_file(args: list[str]) -> list[Path]:
 
 @contextmanager
 def agy(args: list[str], *, cwd: Path, depth: int | None = None, cwd_writable: bool = True,
-        cfg: dict | None = None):
+        cfg: dict | None = None, role: str | None = None):
     """Yield (argv, env) for one agy run started from call depth `depth`.
 
+    `role` (a job role) limits agy's tools to sandbox.AGENT_TOOLS[role], if listed.
     The broker lives for the duration of the with-block: start agy and wait for
     it inside the block.
     """
     cfg = cfg or config.load()
     depth = gemini.current_depth() if depth is None else depth
-    with broker.Broker(depth + 1) as b:
+    with broker.Broker(depth + 1) as b, _agent(args, role) as (args, agent_dir):
         env = gemini.child_env(depth)
         env[broker.ENV] = str(b.socket)
         argv = args
@@ -55,6 +79,8 @@ def agy(args: list[str], *, cwd: Path, depth: int | None = None, cwd_writable: b
             ro = _settings_file(args)
             if sandbox.CA_FILE.exists():
                 ro.append(sandbox.CA_FILE)
+            if agent_dir:
+                ro.append(agent_dir)
             try:
                 argv = jail.build(args, cwd=Path(cwd), cwd_writable=cwd_writable, ro_files=ro,
                                   broker_dir=b.dir,
