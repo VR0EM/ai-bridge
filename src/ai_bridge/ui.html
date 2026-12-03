@@ -103,7 +103,16 @@
         <div><label>claude_ask timeout <span class="hint">seconds</span></label><input type="number" name="claude_timeout_s"></div>
         <div><label>claude_ask per hour</label><input type="number" name="claude_asks_per_hour"></div>
         <div><label>Max call depth <span class="hint">Claude &gt; Gemini &gt; ...</span></label><input type="number" name="max_depth"></div>
+        <div><label>Coder revisions <span class="hint">gemini_revise rounds per job</span></label><input type="number" name="max_revisions"></div>
+        <div><label>Keep finished jobs <span class="hint">days; 0 = forever</span></label><input type="number" name="retention_days"></div>
       </div>
+      <label>Linux isolation <span class="hint">Linux only: keep Gemini away from your files</span></label>
+      <select name="linux_isolation">
+        <option value="bwrap">bwrap (read jail)</option>
+        <option value="none">none (you isolate the bridge another way)</option>
+      </select>
+      <label>Linux jail: extra read-only paths <span class="hint">Linux only; one per line</span></label>
+      <textarea name="linux_jail_extra_ro" rows="2"></textarea>
       <label>Danger zone: commands Gemini may never run <span class="hint">one per line</span></label>
       <textarea name="deny_commands"></textarea>
       <div class="actions">
@@ -116,8 +125,9 @@
 
   <section class="card">
     <h2>Health</h2>
-    <div id="checks"></div>
+    <div id="checks"><div class="msg">Checking...</div></div>
     <div class="actions">
+      <button id="recheck">Re-check</button>
       <button id="deep">Run live check</button>
       <span class="msg" id="deepmsg">Does a tiny real call to Gemini and Claude (about 30 seconds).</span>
     </div>
@@ -129,6 +139,10 @@
       <thead><tr><th>Id</th><th>Status</th><th>Role</th><th>Task</th><th>Started</th><th></th></tr></thead>
       <tbody id="jobs"></tbody>
     </table>
+    <div class="actions">
+      <button id="clean">Clean up old jobs</button>
+      <span class="msg" id="cleanmsg">Removes finished jobs older than "Keep finished jobs" days. Coder changes that still wait for review are kept.</span>
+    </div>
   </section>
 
   <section class="card wide">
@@ -193,10 +207,6 @@ function renderState(s) {
   t.textContent = s.enabled ? "Turn off" : "Turn on";
   t.className = s.enabled ? "danger" : "primary";
 
-  const checks = document.getElementById("checks");
-  checks.innerHTML = "";
-  for (const [lvl, title, detail, fix] of s.checks) checks.appendChild(checkRow(lvl, title, detail, fix));
-
   const tbody = document.getElementById("jobs");
   tbody.innerHTML = "";
   if (!s.jobs.length) {
@@ -227,6 +237,15 @@ function checkRow(lvl, title, detail, fix) {
   if (lvl !== "ok" && fix) body.appendChild(el("div", "fix", "fix: " + fix));
   row.appendChild(body);
   return row;
+}
+
+async function refreshHealth(fresh) {
+  try {
+    const h = await api("/api/health" + (fresh ? "?fresh=1" : ""));
+    const box = document.getElementById("checks");
+    box.innerHTML = "";
+    for (const [lvl, title, detail, fix] of h.checks) box.appendChild(checkRow(lvl, title, detail, fix));
+  } catch (e) { setMsg("deepmsg", "Health check failed: " + e.message, "err"); }
 }
 
 async function refresh(withSettings) {
@@ -292,7 +311,7 @@ document.getElementById("settings").onsubmit = async (ev) => {
   for (const k of Object.keys(current.defaults)) {
     const input = f.elements[k];
     if (!input) continue;
-    if (k === "deny_commands") body[k] = input.value.split("\n").map(s => s.trim()).filter(Boolean);
+    if (Array.isArray(current.defaults[k])) body[k] = input.value.split("\n").map(s => s.trim()).filter(Boolean);
     else if (typeof current.defaults[k] === "number") body[k] = Number(input.value);
     else body[k] = input.value;
   }
@@ -323,12 +342,35 @@ document.getElementById("deep").onclick = async () => {
   finally { b.disabled = false; }
 };
 
+document.getElementById("recheck").onclick = async () => {
+  const b = document.getElementById("recheck"); b.disabled = true;
+  try { await refreshHealth(true); } finally { b.disabled = false; }
+};
+
+document.getElementById("clean").onclick = async () => {
+  const b = document.getElementById("clean"); b.disabled = true;
+  try {
+    const dry = await api("/api/clean", { dry_run: true });
+    if (!dry.removed.length) {
+      setMsg("cleanmsg", dry.days ? `Nothing to clean (no finished jobs older than ${dry.days} days).` : "Keep finished jobs is 0: nothing is removed.");
+      return;
+    }
+    const mb = (dry.freed_bytes / 1e6).toFixed(1);
+    if (!confirm(`Remove ${dry.removed.length} finished job(s) older than ${dry.days} days (${mb} MB)? This cannot be undone.`)) return;
+    const r = await api("/api/clean", {});
+    setMsg("cleanmsg", `Removed ${r.removed.length} job(s), ${(r.freed_bytes / 1e6).toFixed(1)} MB.` +
+      (r.kept_for_review.length ? ` Kept ${r.kept_for_review.length} waiting for review.` : ""), "good");
+    refresh(false);
+  } catch (e) { setMsg("cleanmsg", e.message, "err"); }
+  finally { b.disabled = false; }
+};
+
 for (const id of ["thread", "search"]) document.getElementById(id).oninput = () => renderLog(false);
 
 if (!token) {
   document.body.innerHTML = "<p style='padding:40px'>Open this panel with the link printed by <code>bridge ui</code>.</p>";
 } else {
-  refresh(true); pollLog();
+  refresh(true); refreshHealth(false); pollLog();
   setInterval(pollLog, 2000);
   setInterval(() => refresh(false), 5000);
 }

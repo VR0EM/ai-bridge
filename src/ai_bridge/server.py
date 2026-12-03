@@ -313,11 +313,35 @@ def gemini_jobs(limit: int = 10) -> str:
     return "\n".join(jobs.summary_line(j) for j in found)
 
 
-def gemini_result(job_id: str) -> str:
-    """Get the status of a Gemini job and, when it is done, its full result."""
+RESULT_PART_CHARS = 24000
+
+
+def _result_part(text: str | None, part: int) -> tuple[str | None, str]:
+    """One part of a long result, so a big report does not flood the conversation."""
+    if isinstance(part, bool) or not isinstance(part, int) or part < 1:
+        raise ValueError("part must be 1 or higher.")
+    if not text or len(text) <= RESULT_PART_CHARS:
+        if part > 1:
+            raise ValueError("This result has only 1 part.")
+        return text, ""
+    total = -(-len(text) // RESULT_PART_CHARS)
+    if part > total:
+        raise ValueError(f"This result has {total} parts.")
+    chunk = text[(part - 1) * RESULT_PART_CHARS:part * RESULT_PART_CHARS]
+    more = f" Next: gemini_result with part={part + 1}." if part < total else " This is the last part."
+    return chunk, f"\nPart {part} of {total} ({len(text)} characters in all).{more}"
+
+
+def gemini_result(job_id: str, part: int = 1) -> str:
+    """Get the status of a Gemini job and, when it is done, its result.
+
+    Long results come in parts of about 6,000 tokens; the answer says how many
+    there are. Ask for the next one with part=2, 3, ...
+    """
     with _friendly_errors():
         store.require_on()
         job, text = jobs.result(job_id)
+        text, part_note = _result_part(text, part)
     head = jobs.summary_line(job)
     status = job["status"]
     if status in {"done", "approved", "rejected"}:
@@ -328,7 +352,7 @@ def gemini_result(job_id: str) -> str:
         if info and info.get("changed") and status == "done":
             extra = ("\nThis coder job changed files. Review them with gemini_diff, then "
                      "gemini_approve or gemini_reject.")
-        return f"{head}\n({tokens} tokens){extra}\n" + untrusted("gemini", text or "", warning)
+        return f"{head}\n({tokens} tokens){extra}{part_note}\n" + untrusted("gemini", text or "", warning)
     if status == "failed":
         return f"{head}\n" + untrusted("job_error", str(job.get("error")))
     if status == "cancelled":

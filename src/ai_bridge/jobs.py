@@ -20,6 +20,7 @@ import fcntl
 import json
 import os
 import secrets
+import shutil
 import signal
 import stat
 import subprocess
@@ -504,3 +505,52 @@ def summary_line(job: dict) -> str:
     task = job["task"].replace("\n", " ")
     task = task[:80] + ("..." if len(task) > 80 else "")
     return f"{job['id']}  {job['status']:9} {job['role']:10} {job['model']}{where}  {task}"
+
+
+def _finished_before(job: dict, cutoff: datetime) -> bool:
+    stamp = job.get("finished") or job.get("created")
+    try:
+        return datetime.fromisoformat(stamp) < cutoff
+    except (TypeError, ValueError):
+        return False
+
+
+def awaiting_review(job: dict) -> bool:
+    """A coder job whose changes were neither approved nor rejected."""
+    return job.get("status") == "done" and bool((job.get("coder") or {}).get("changed"))
+
+
+def clean(days: int, dry_run: bool = False) -> dict:
+    """Remove finished jobs that ended more than `days` days ago.
+
+    Never touches queued or running jobs, and keeps coder changes that still wait
+    for gemini_approve or gemini_reject. Returns {"removed": [...], "kept_for_review":
+    [...], "freed_bytes": n}.
+    """
+    out = {"removed": [], "kept_for_review": [], "freed_bytes": 0}
+    if days <= 0 or not JOBS_DIR.exists():
+        return out
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    for d in sorted(JOBS_DIR.iterdir()):
+        if not d.is_dir() or d.is_symlink():
+            continue
+        try:
+            job_id = check_id(d.name)
+        except ValueError:
+            continue
+        with _lock(job_id):
+            try:
+                job = _read(job_id)
+            except (ValueError, json.JSONDecodeError):
+                continue
+            if job.get("status") not in FINAL or not _finished_before(job, cutoff):
+                continue
+            if awaiting_review(job):
+                out["kept_for_review"].append(job_id)
+                continue
+            size = sum(f.lstat().st_size for f in d.rglob("*") if f.is_file() or f.is_symlink())
+            if not dry_run:
+                shutil.rmtree(d)
+            out["removed"].append(job_id)
+            out["freed_bytes"] += size
+    return out

@@ -143,3 +143,16 @@ def test_gemini_calls_need_a_reason_which_is_logged(fake_agy):
     assert out[0][0] and "short reason" in out[0][1]
     assert not out[1][0]
     assert any("(why: parallel research while I code)" in e["text"] for e in store.read_all())
+
+
+def test_long_results_come_in_parts():
+    from ai_bridge import server
+    text = "a" * server.RESULT_PART_CHARS + "b" * 10
+    first, note = server._result_part(text, 1)
+    assert first == "a" * server.RESULT_PART_CHARS and "Part 1 of 2" in note and "part=2" in note
+    second, note = server._result_part(text, 2)
+    assert second == "b" * 10 and "last part" in note
+    assert server._result_part("short", 1) == ("short", "")
+    for bad in (0, 3, True):
+        with pytest.raises(ValueError):
+            server._result_part(text, bad)
