@@ -144,6 +144,15 @@ The installer installs the `bridge` and `ai-bridge-server` commands, registers t
 
 Just talk to Claude: *"ask Gemini what it thinks of this plan"*, *"let a Gemini researcher look into X while you do Y"*, *"have Gemini fix the failing test in ~/projects/app and review its diff"* (Claude sends it back with feedback until it is right). In Antigravity, Gemini can use `claude_ask` to get Claude's opinion.
 
+### Slash commands
+
+In Claude Code, the bridge also exposes four MCP prompts as slash commands (running one counts as your approval for that call):
+
+- `/mcp__ai-bridge__second_opinion` — ask Gemini for a second opinion on a topic and compare views.
+- `/mcp__ai-bridge__review_branch` — run a Gemini reviewer on a branch or working-tree diff and verify each finding.
+- `/mcp__ai-bridge__research` — start 1–4 Gemini researcher jobs on different angles of a question and combine the sourced answers.
+- `/mcp__ai-bridge__make_image` — have Gemini generate an image from a description and show it to you.
+
 ### Commands
 
 | Command | |
